@@ -1,0 +1,30 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# GUARDRAILS — enforced by the server on every order, in every mode.
+# Values from your rules sheet (R1, R12, R19, R9, R10), applied with your OK on 2026-12-07.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# signal_only   : show signals, no orders at all                       (default)
+# paper         : simulated trades only (R12: paper-trade 3–4 months first)
+# live_approval : clicking Approve places a REAL order on Groww (needs config/groww_tools.yaml filled)
+# Fully automated live trading is intentionally NOT implemented yet.
+mode: paper
+auto_trade: true             # paper only: the desk takes and closes trades by itself (no clicks) and writes a
+                             # day report to data/reports/. false = you click “I took this trade”. Ignored in live modes.
+
+capital_inr: 20000           # ← YOUR CAPITAL. Change to 15000 etc. Lots are reduced if premium × qty exceeds it
+lot_size: 65                 # NIFTY lot size: VERIFY with NSE, it changes periodically
+default_lots: 2              # 2 lots per your instruction (R19 allows max 2)
+max_lots_per_trade: 2        # R19 maximum 2 lots
+max_open_positions: 1
+max_trades_per_day: 2        # R1 maximum 1–2 trades a day
+min_minutes_between_trades: 30   # R1
+max_daily_profit_inr: 1500   # ← R12 stop for the day at ₹1,000 profit
+max_daily_loss_inr: 2000     # ← R12 stop for the day at ₹1,500 loss
+max_premium_per_unit_inr: 250 # never pick a strike whose premium is above this
+cooldown_minutes_after_loss: 15
+signal_valid_seconds: 120    # an unapproved signal expires after this
+square_off_at: "15:20"       # R10
+product: MIS                 # intraday
+order_type: LIMIT            # R9 limit orders, not market (needs live option price from Groww)
+
+kill_switch: false          # true = refuse every new order immediately

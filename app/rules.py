@@ -1,0 +1,296 @@
+"""Rule engine: evaluates config/rules.yaml on closed candles and produces trade setups.
+
+Also has a simple backtester that replays the rules over loaded candles, using
+index-point SL/target, so you can see how a rule set would have fired.
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime
+
+from .indicators import IST, atr, body_engulfs, day_levels, ema, ist_date, opening_signal, rsi, supertrend_dir
+from .groww_data import TF_SECONDS
+
+OPS = {
+    "gt": lambda a, b, pa, pb: a > b,
+    "lt": lambda a, b, pa, pb: a < b,
+    "gte": lambda a, b, pa, pb: a >= b,
+    "lte": lambda a, b, pa, pb: a <= b,
+    "cross_above": lambda a, b, pa, pb: pa is not None and pb is not None and pa <= pb and a > b,
+    "cross_below": lambda a, b, pa, pb: pa is not None and pb is not None and pa >= pb and a < b,
+    "rising": lambda a, b, pa, pb: pa is not None and a > pa,     # b ignored
+    "falling": lambda a, b, pa, pb: pa is not None and a < pa,    # b ignored
+}
+UNARY = {"rising", "falling"}
+OPERAND = re.compile(r"^(close|open|high|low|supertrend_dir|prev_day_high|prev_day_low|orb_high|orb_low|opening_signal|(ema|rsi|atr)_(\d+))$")
+
+
+class Series:
+    """Lazily computed indicator series for one timeframe."""
+
+    def __init__(self, candles: list[dict], cfg: dict):
+        self.c = candles
+        self.cfg = cfg
+        self._cache: dict[str, list] = {}
+
+    def get(self, name: str) -> list:
+        if name in self._cache:
+            return self._cache[name]
+        c = self.c
+        closes = [b["c"] for b in c]
+        if name in ("close", "open", "high", "low"):
+            s = [b[name[0]] for b in c]
+        elif name == "supertrend_dir":
+            st = self.cfg.get("supertrend", {})
+            s = supertrend_dir(c, st.get("period", 10), st.get("multiplier", 3))
+        elif name == "opening_signal":
+            o = self.cfg.get("opening", {})
+            s = opening_signal(c, o.get("first_candle_minutes", 15), o.get("second_candle_minutes", 10),
+                               o.get("min_body_points", 10))
+        elif name in ("prev_day_high", "prev_day_low", "orb_high", "orb_low"):
+            lv = day_levels(c, self.cfg.get("orb_minutes", 15))
+            self._cache.update(lv)
+            return lv[name]
+        else:
+            kind, n = name.rsplit("_", 1)
+            n = int(n)
+            s = {"ema": lambda: ema(closes, n), "rsi": lambda: rsi(closes, n), "atr": lambda: atr(c, n)}[kind]()
+        self._cache[name] = s
+        return s
+
+
+def validate(cfg: dict) -> list[str]:
+    errs = []
+    if cfg.get("entry_timeframe") not in TF_SECONDS:
+        errs.append(f"entry_timeframe must be one of {list(TF_SECONDS)}")
+    for s in cfg.get("setups", []):
+        if s.get("side") not in ("CE", "PE"):
+            errs.append(f"{s.get('id')}: side must be CE or PE")
+        for cond in s.get("all", []):
+            if cond.get("tf") not in TF_SECONDS:
+                errs.append(f"{s.get('id')}: bad tf {cond.get('tf')}")
+            if cond.get("op") not in OPS:
+                errs.append(f"{s.get('id')}: bad op {cond.get('op')}")
+            if cond.get("tf") != "5m" and "opening_signal" in (cond.get("a"), cond.get("b")):
+                errs.append(f"{s.get('id')}: opening_signal is only defined on 5m")
+            for k in ("a", "b"):
+                if k == "b" and cond.get("op") in UNARY:
+                    continue
+                v = cond.get(k)
+                if not isinstance(v, (int, float)) and not OPERAND.match(str(v)):
+                    errs.append(f"{s.get('id')}: unknown operand {v}")
+    if not cfg.get("setups"):
+        errs.append("no setups defined")
+    return errs
+
+
+def _hhmm(s: str) -> tuple[int, int]:
+    h, m = s.split(":")
+    return int(h), int(m)
+
+
+class Engine:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+
+    def _index_at(self, candles: list[dict], tf: str, t_end: int) -> int | None:
+        """Last candle of `tf` that has CLOSED by time t_end."""
+        step = TF_SECONDS[tf]
+        idx = None
+        for i in range(len(candles) - 1, -1, -1):
+            if candles[i]["t"] + step <= t_end:
+                idx = i
+                break
+        return idx
+
+    def evaluate_at(self, series: dict[str, Series], entry_idx: int) -> list[dict]:
+        cfg = self.cfg
+        etf = cfg["entry_timeframe"]
+        bar = series[etf].c[entry_idx]
+        t_end = bar["t"] + TF_SECONDS[etf]
+        close_time = datetime.fromtimestamp(t_end, IST)
+        sess = cfg.get("session", {})
+        if (close_time.hour, close_time.minute) < _hhmm(sess.get("no_entry_before", "09:15")):
+            return []
+        if (close_time.hour, close_time.minute) > _hhmm(sess.get("no_entry_after", "15:00")):
+            return []
+        hits = []
+        for setup in cfg.get("setups", []):
+            details, ok = [], True
+            for cond in setup.get("all", []):
+                tf = cond["tf"]
+                i = entry_idx if tf == etf else self._index_at(series[tf].c, tf, t_end)
+                if i is None or i < 1:
+                    ok = False
+                    break
+                if ist_date(series[tf].c[i]["t"]) != ist_date(bar["t"]) and tf != etf:
+                    pass  # higher-TF bar from earlier in the day/previous day is fine
+                a, pa = self._val(series[tf], cond["a"], i)
+                b, pb = self._val(series[tf], cond.get("b"), i)
+                passed = a is not None and b is not None and OPS[cond["op"]](a, b, pa, pb)
+                details.append({**cond, "a_val": _r(a), "b_val": _r(b), "pass": bool(passed)})
+                if not passed:
+                    ok = False
+            if ok:
+                sl, tgt = levels(series[etf].c, entry_idx, setup["side"], cfg.get("exits", {}))
+                hits.append({"setup": setup["id"], "side": setup["side"], "bar_time": bar["t"],
+                             "close_time": t_end, "spot": bar["c"], "index_sl": sl, "index_target": tgt,
+                             "conditions": details})
+        return hits
+
+    @staticmethod
+    def _val(s: Series, operand, i: int):
+        if operand is None:
+            return 0.0, 0.0
+        if isinstance(operand, (int, float)):
+            return float(operand), float(operand)
+        arr = s.get(str(operand))
+        return arr[i], arr[i - 1] if i else None
+
+    def latest(self, candles: dict[str, list[dict]], now: float) -> tuple[int | None, list[dict], dict]:
+        """Evaluate on the most recent closed entry candle. Returns (idx, hits, snapshot)."""
+        series = {tf: Series(c, self.cfg) for tf, c in candles.items()}
+        etf = self.cfg["entry_timeframe"]
+        idx = self._index_at(candles[etf], etf, int(now))
+        if idx is None:
+            return None, [], {}
+        hits = self.evaluate_at(series, idx)
+        # condition snapshot for every setup (for the "how close are we" panel)
+        snap = {}
+        for setup in self.cfg.get("setups", []):
+            one = Engine({**self.cfg, "setups": [setup], "session": {"no_entry_before": "00:00", "no_entry_after": "23:59"}})
+            bar = candles[etf][idx]
+            res = []
+            t_end = bar["t"] + TF_SECONDS[etf]
+            for cond in setup.get("all", []):
+                tf = cond["tf"]
+                i = idx if tf == etf else one._index_at(candles[tf], tf, t_end)
+                if i is None or i < 1:
+                    res.append({**cond, "pass": False})
+                    continue
+                a, pa = one._val(series[tf], cond["a"], i)
+                b, pb = one._val(series[tf], cond.get("b"), i)
+                p = a is not None and b is not None and OPS[cond["op"]](a, b, pa, pb)
+                res.append({**cond, "a_val": _r(a), "b_val": _r(b), "pass": bool(p)})
+            snap[setup["id"]] = {"side": setup["side"], "conditions": res,
+                                 "passed": sum(r["pass"] for r in res), "total": len(res)}
+        return idx, hits, snap
+
+    def blockers(self, series: dict[str, Series]) -> dict:
+        """On in-session bars where a setup missed by exactly ONE condition, which condition was it?"""
+        etf = self.cfg["entry_timeframe"]
+        out: dict = {}
+        loose = Engine({**self.cfg})
+        for i in range(1, len(series[etf].c)):
+            bar = series[etf].c[i]
+            t_end = bar["t"] + TF_SECONDS[etf]
+            ct = datetime.fromtimestamp(t_end, IST)
+            sess = self.cfg.get("session", {})
+            if not (_hhmm(sess.get("no_entry_before", "09:15")) <= (ct.hour, ct.minute) <= _hhmm(sess.get("no_entry_after", "15:00"))):
+                continue
+            for setup in self.cfg.get("setups", []):
+                fails = []
+                for cond in setup.get("all", []):
+                    tf = cond["tf"]
+                    j = i if tf == etf else loose._index_at(series[tf].c, tf, t_end)
+                    if j is None or j < 1:
+                        fails.append(cond)
+                        continue
+                    a, pa = loose._val(series[tf], cond["a"], j)
+                    b, pb = loose._val(series[tf], cond.get("b"), j)
+                    if not (a is not None and b is not None and OPS[cond["op"]](a, b, pa, pb)):
+                        fails.append(cond)
+                if len(fails) == 1:
+                    f = fails[0]
+                    k = f"{setup['id']}: {f['tf']} {f['a']} {f['op']} {f.get('b', '')}".strip()
+                    out[k] = out.get(k, 0) + 1
+        return dict(sorted(out.items(), key=lambda x: -x[1]))
+
+    def backtest(self, candles: dict[str, list[dict]]) -> dict:
+        series = {tf: Series(c, self.cfg) for tf, c in candles.items()}
+        etf = self.cfg["entry_timeframe"]
+        ex = self.cfg.get("exits", {})
+        bars = candles[etf]
+        trades, busy_until, last_entry_t = [], -1, None
+        gap = self.cfg.get("backtest", {}).get("min_minutes_between_trades", 0) * 60
+        per_day = self.cfg.get("backtest", {}).get("max_trades_per_day", 99)
+        day_count: dict = {}
+        for i in range(1, len(bars)):
+            if i <= busy_until:
+                continue
+            d = ist_date(bars[i]["t"])
+            if day_count.get(d, 0) >= per_day or (last_entry_t and bars[i]["t"] - last_entry_t < gap):
+                continue
+            for h in self.evaluate_at(series, i):
+                sign = 1 if h["side"] == "CE" else -1
+                entry = bars[i]["c"]
+                result, exit_px, j = "eod", entry, i
+                for j in range(i + 1, len(bars)):
+                    if ist_date(bars[j]["t"]) != d:
+                        j -= 1
+                        break
+                    reason, px = exit_check(bars, i, j, h["side"], h["index_sl"], h["index_target"], ex)
+                    exit_px = bars[j]["c"]
+                    if reason:
+                        result, exit_px = reason, px
+                        break
+                trades.append({"setup": h["setup"], "side": h["side"], "entry_time": h["close_time"],
+                               "entry": entry, "sl": h["index_sl"], "target": h["index_target"],
+                               "exit": round(exit_px, 2), "result": result,
+                               "index_points": round(sign * (exit_px - entry), 2)})
+                busy_until, last_entry_t = j, bars[i]["t"]
+                day_count[d] = day_count.get(d, 0) + 1
+                break
+        pts = [t["index_points"] for t in trades]
+        wins = [p for p in pts if p > 0]
+        return {"trades": trades, "blockers": self.blockers(series), "count": len(trades), "wins": len(wins),
+                "win_rate": round(100 * len(wins) / len(trades), 1) if trades else None,
+                "net_index_points": round(sum(pts), 2)}
+
+
+def levels(bars: list[dict], i: int, side: str, ex: dict) -> tuple[float, float]:
+    """Stop and target in index points.
+
+    Stop (rule 9): `sl_buffer_points` BEYOND support/resistance. Until Groww's option chain gives
+    max-OI support/resistance, support = lowest low of the last `swing_lookback` bars (resistance = highest high).
+    Stop distance is clamped to [min_sl_points, max_sl_points] so it is never too tight.
+    Target (rule 20): `index_target_points` (≈ 20 premium points at ~0.5 delta).
+    """
+    sign = 1 if side == "CE" else -1
+    entry = bars[i]["c"]
+    lb = bars[max(0, i - ex.get("swing_lookback", 6) + 1): i + 1]
+    buf = ex.get("sl_buffer_points", 10)
+    sl = (min(b["l"] for b in lb) - buf) if sign > 0 else (max(b["h"] for b in lb) + buf)
+    dist = abs(entry - sl)
+    dist = min(max(dist, ex.get("min_sl_points", 15)), ex.get("max_sl_points", 40))
+    sl = entry - sign * dist
+    tgt = entry + sign * ex.get("index_target_points", 40)
+    return round(sl, 2), round(tgt, 2)
+
+
+def exit_check(bars: list[dict], entry_i: int, j: int, side: str, sl: float, tgt: float, ex: dict):
+    """Exit rules evaluated on CLOSED bar j after entry at bar entry_i. Returns (reason, price) or (None, None).
+
+    Order: stop / target (intrabar), then rule 10 on the close: opposite candle whose body engulfs the
+    previous candle's body, or N consecutive opposite candles, then square-off time.
+    """
+    sign = 1 if side == "CE" else -1
+    b = bars[j]
+    if (sign > 0 and b["l"] <= sl) or (sign < 0 and b["h"] >= sl):
+        return "sl", sl
+    if (sign > 0 and b["h"] >= tgt) or (sign < 0 and b["l"] <= tgt):
+        return "target", tgt
+    opposite = (lambda k: bars[k]["c"] < bars[k]["o"]) if sign > 0 else (lambda k: bars[k]["c"] > bars[k]["o"])
+    if ex.get("engulfing_exit", True) and opposite(j) and j - 1 >= entry_i and body_engulfs(bars[j - 1], b):
+        return "engulfing", b["c"]
+    n = ex.get("opposite_candles_exit", 2)
+    if n and j - entry_i >= n and all(opposite(k) for k in range(j - n + 1, j + 1)):
+        return f"{n}_opposite", b["c"]
+    sq = ex.get("square_off", "15:20").split(":")
+    if datetime.fromtimestamp(b["t"] + 300, IST).time() >= datetime.strptime(":".join(sq), "%H:%M").time():
+        return "square_off", b["c"]
+    return None, None
+
+
+def _r(v):
+    return round(v, 2) if isinstance(v, float) else v

@@ -1,0 +1,221 @@
+"""Signals → option-chain rules → strike → guardrails → (paper | live) orders, plus the journal.
+
+Time always comes from the data provider's clock (real for Groww live, accelerated for dry run).
+No order is ever placed without the user clicking Approve.
+"""
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from . import chain as ch
+from .indicators import IST, ist_date
+from .rules import exit_check
+
+JOURNAL = Path(__file__).resolve().parent.parent / "data" / "journal.jsonl"
+
+
+def journal(event: str, **kw) -> None:
+    JOURNAL.parent.mkdir(exist_ok=True)
+    with JOURNAL.open("a") as f:
+        f.write(json.dumps({"ts": time.time(), "event": event, **kw}, default=str) + "\n")
+
+
+def next_expiry(weekday: int, now: float) -> date:
+    n = datetime.fromtimestamp(now, IST)
+    days = (weekday - n.weekday()) % 7
+    if days == 0 and (n.hour, n.minute) >= (15, 30):
+        days = 7
+    return n.date() + timedelta(days=days)
+
+
+def _hm(s: str) -> tuple[int, int]:
+    h, m = s.split(":")
+    return int(h), int(m)
+
+
+class Desk:
+    def __init__(self, journal_on: bool = True):
+        self.signals: list[dict] = []
+        self.positions: list[dict] = []
+        self.seen: set[tuple] = set()
+        self.journal_on = journal_on
+
+    def _j(self, event, **kw):
+        if self.journal_on:
+            journal(event, **kw)
+
+    # ── signals ──────────────────────────────────────────────────────────────
+    def make_signal(self, hit: dict, chain: dict | None, rules: dict, guard: dict, now: float,
+                    bars_5m: list[dict]) -> dict | None:
+        key = (hit["setup"], hit["bar_time"])
+        if key in self.seen:
+            return None
+        self.seen.add(key)
+        side = hit["side"]
+        opt_cfg, ex, ccfg = rules.get("option", {}), rules.get("exits", {}), rules.get("chain", {})
+        expiry = (date.fromisoformat(chain["expiry"]) if chain and chain.get("expiry")
+                  else next_expiry(opt_cfg.get("expiry_weekday", 1), now))  # Groww's expiry handles holidays
+        expiry_day = expiry == datetime.fromtimestamp(now, IST).date()
+        sig = {"id": uuid.uuid4().hex[:8], "created": now, "status": "pending", **hit,
+               "expiry": expiry.isoformat(), "expiry_day": expiry_day}
+        if not chain or not chain.get("rows"):
+            sig.update(status="filtered", filtered_by=["option chain unavailable: R4–R8 cannot be checked"])
+            return self._push(sig)
+        s = ch.summary(chain)
+        sig["chain"] = s
+        sig["chain_checks"] = ch.checks(side, s, ccfg)
+        failed = [c for c in sig["chain_checks"] if not c["pass"]]
+        if failed:
+            sig.update(status="filtered", filtered_by=[f"{c['rule']}: {c['detail']}" for c in failed])
+            return self._push(sig)
+        sig["scalp_only"] = any(c.get("scalp") for c in sig["chain_checks"])
+        band = ch.iv_band(s["atm_iv"], ccfg, expiry_day)
+        lot = (chain or {}).get("lot_size") or guard.get("lot_size", 65)  # Groww's lot size wins
+        max_prem = guard.get("max_premium_per_unit_inr")
+        opt = ch.pick_strike(chain, s, side, band, {**ccfg, "strike_step": opt_cfg.get("strike_step", 50)}, max_prem)
+        if not opt:
+            sig.update(status="filtered", filtered_by=[f"R7/R8: no {band} strike within premium limit ₹{max_prem}"])
+            return self._push(sig)
+        look = bars_5m[-ex.get("swing_lookback", 6):]
+        lv = ch.trade_levels(side, s["spot"], s, opt, ex, min(b["l"] for b in look), max(b["h"] for b in look))
+        lots = guard.get("default_lots", 1)
+        capital = guard.get("capital_inr")
+        if capital:
+            fit = int(capital // (opt["ltp"] * lot)) if opt["ltp"] else 0
+            if fit < lots:
+                sig["capital_note"] = f"{lots} lot(s) need ₹{opt['ltp'] * lot * lots:,.0f}; capital ₹{capital:,} fits {fit}"
+                lots = fit
+        qty = lots * lot
+        sig.update({
+            "band": band, "strike": opt["strike"], "trading_symbol": opt["symbol"],
+            "contract": f"NIFTY {expiry:%d %b} {opt['strike']} {side}",
+            "delta": opt["delta"], "theta": opt["theta"], "iv": opt["iv"], "oi": opt["oi"],
+            "strike_candidates": opt["candidates"], **lv,
+            "lots": lots, "lot_size": lot, "qty": qty,
+            "capital_needed": round(opt["ltp"] * qty, 0),
+            "reward_inr": round(lv["target_pts"] * qty, 0), "risk_inr": round(lv["sl_pts"] * qty, 0),
+            "rr": round(lv["target_pts"] / lv["sl_pts"], 2) if lv["sl_pts"] else None,
+        })
+        warns = []
+        if sig["risk_inr"] > guard.get("max_daily_loss_inr", 1e9):
+            warns.append(f"Stop-loss risk ₹{sig['risk_inr']:,.0f} is more than your daily loss limit ₹{guard['max_daily_loss_inr']:,}")
+        if sig.get("capital_note"):
+            warns.append(sig["capital_note"])
+        if lv["target_capped_by_wall"]:
+            warns.append(f"Target capped: OI wall {lv['wall']} is closer than 20 premium pts")
+        if sig["scalp_only"]:
+            warns.append("PCR 1.10–1.20: SCALP ONLY (R4)")
+        if expiry_day:
+            warns.append("Expiry day: ATM/ITM only, no holding (R11)")
+        sig["warnings"] = warns
+        blocks = self.check_guardrails(guard, sig, now, at_creation=True)
+        if lots == 0:
+            blocks.append(sig["capital_note"])
+        if blocks:
+            sig.update(status="blocked", blocked_by=blocks)
+        return self._push(sig)
+
+    def _push(self, sig: dict) -> dict:
+        self.signals.insert(0, sig)
+        del self.signals[200:]
+        self._j("signal", **{k: v for k, v in sig.items() if k not in ("conditions", "strike_candidates")})
+        return sig
+
+    def expire(self, guard: dict, now: float) -> None:
+        ttl = guard.get("signal_valid_seconds", 120)
+        for s in self.signals:
+            if s["status"] == "pending" and now - s["created"] > ttl:
+                s["status"] = "expired"
+
+    # ── guardrails ───────────────────────────────────────────────────────────
+    def today_positions(self, now: float) -> list[dict]:
+        d = ist_date(int(now))
+        return [p for p in self.positions if ist_date(int(p["opened"])) == d]
+
+    def realised_today(self, now: float) -> float:
+        return sum(p.get("pnl_inr", 0) for p in self.today_positions(now) if p["status"] == "closed")
+
+    def check_guardrails(self, g: dict, sig: dict, now: float, at_creation: bool = False) -> list[str]:
+        v = []
+        n = datetime.fromtimestamp(now, IST)
+        if g.get("kill_switch"):
+            v.append("kill switch is ON")
+        if g.get("mode") == "signal_only" and not at_creation:
+            v.append("mode is signal_only (no orders)")
+        tp = self.today_positions(now)
+        if len(tp) >= g.get("max_trades_per_day", 2):
+            v.append(f"max trades/day reached ({len(tp)})")
+        if sum(p["status"] == "open" for p in self.positions) >= g.get("max_open_positions", 1):
+            v.append("a position is already open")
+        r = self.realised_today(now)
+        if -r >= g.get("max_daily_loss_inr", 1500):
+            v.append(f"daily loss limit hit (₹{-r:.0f})")
+        if g.get("max_daily_profit_inr") and r >= g["max_daily_profit_inr"]:
+            v.append(f"daily profit target reached (₹{r:.0f}): done for the day")
+        gap = g.get("min_minutes_between_trades", 0) * 60
+        if gap and tp and now - max(p["opened"] for p in tp) < gap:
+            v.append(f"less than {gap // 60} min since last trade")
+        losses = [p for p in tp if p["status"] == "closed" and p.get("pnl_inr", 0) < 0]
+        if losses and now - max(p["closed"] for p in losses) < g.get("cooldown_minutes_after_loss", 15) * 60:
+            v.append("cooling down after a loss")
+        if sig.get("lots", 1) > g.get("max_lots_per_trade", 2):
+            v.append("lots exceed max_lots_per_trade")
+        if (n.hour, n.minute) >= _hm(g.get("square_off_at", "15:20")):
+            v.append("past square-off time")
+        if not at_creation and sig.get("status") != "pending":
+            v.append(f"signal is {sig.get('status')}")
+        return v
+
+    # ── positions ────────────────────────────────────────────────────────────
+    def open_paper(self, sig: dict, now: float) -> dict:
+        pos = {k: sig[k] for k in ("id", "contract", "trading_symbol", "side", "strike", "qty", "lots",
+                                   "entry_premium", "target_premium", "sl_premium", "target_pts", "sl_pts",
+                                   "index_sl", "index_target")}
+        pos.update(kind="paper", entry_spot=sig["spot"], entry_bar=sig["bar_time"], opened=now, status="open",
+                   ltp=sig["entry_premium"], pnl_pts=0.0, pnl_inr=0.0)
+        self.positions.insert(0, pos)
+        self._j("paper_open", **pos)
+        return pos
+
+    def mark(self, chain: dict | None, bars_5m: list[dict], rules: dict, guard: dict, now: float) -> None:
+        """Paper P&L from the option LTP in the chain; exits: premium target/SL, R10 candle exits, square-off."""
+        ltp_by_sym = {}
+        for r in (chain or {}).get("rows", []):
+            for side in ("CE", "PE"):
+                if r[side]["symbol"]:
+                    ltp_by_sym[r[side]["symbol"]] = r[side]["ltp"]
+        closed = [b for b in bars_5m if b["t"] + 300 <= now]
+        ex = {**rules.get("exits", {}), "square_off": guard.get("square_off_at", "15:20")}
+        n = datetime.fromtimestamp(now, IST)
+        past_sq = (n.hour, n.minute) >= _hm(ex["square_off"])
+        for p in self.positions:
+            if p["status"] != "open" or p["kind"] != "paper":
+                continue
+            ltp = ltp_by_sym.get(p["trading_symbol"], p["ltp"])
+            p["ltp"] = ltp
+            p["pnl_pts"] = round(ltp - p["entry_premium"], 2)
+            p["pnl_inr"] = round(p["pnl_pts"] * p["qty"], 0)
+            reason = None
+            if ltp >= p["target_premium"]:
+                reason = "target"
+            elif ltp <= p["sl_premium"]:
+                reason = "stop loss"
+            else:
+                ei = next((k for k, b in enumerate(closed) if b["t"] == p["entry_bar"]), None)
+                if ei is not None:
+                    for j in range(max(ei + 1, p.get("checked_to", ei) + 1), len(closed)):
+                        p["checked_to"] = j
+                        r, _ = exit_check(closed, ei, j, p["side"], -1e9 if p["side"] == "CE" else 1e9,
+                                          1e9 if p["side"] == "CE" else -1e9, ex)
+                        if r and r != "square_off":
+                            reason = {"engulfing": "R10 engulfing candle"}.get(r, f"R10 {r.replace('_', ' ')} candles")
+                            break
+            if not reason and past_sq:
+                reason = "square-off 15:20"
+            if reason:
+                p.update(status="closed", closed=now, exit_premium=ltp, exit_reason=reason)
+                self._j("paper_close", **p)

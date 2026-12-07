@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nifty Options Desk</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#262d36; --text:#e3e8ef; --mute:#8b95a3;
+          --up:#26a69a; --down:#ef5350; --warn:#e0a030; --accent:#5b9dff; --purple:#7a4cc2; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:1280px; margin:0 auto; padding:14px; display:flex; flex-direction:column; gap:14px; }
+  header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  .price { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .mute { color:var(--mute); font-size:13px; }
+  .pill { padding:4px 10px; border-radius:999px; border:1px solid var(--line); font-size:13px; color:var(--mute); background:var(--panel); }
+  .pill.ok { color:var(--up); border-color:#1d4d47; } .pill.bad { color:var(--down); border-color:#5a2726; }
+  .pill.practice { color:#fff; background:var(--purple); border-color:var(--purple); font-weight:600; }
+  .spacer { flex:1; }
+  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 14px; cursor:pointer; font:inherit; font-size:14px; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.practice { border-color:var(--purple); color:#c9b2ff; }
+  button.go { background:var(--up); border-color:var(--up); color:#fff; font-weight:700; font-size:16px; padding:12px 18px; }
+  button.danger { border-color:#7a2f2e; color:var(--down); }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; } .bar i { display:block; height:100%; background:var(--purple); }
+  .practicebar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#1f1830; border:1px solid #4b3477; border-radius:10px; padding:10px 14px; }
+  .practicebar .bar { flex:1; min-width:160px; }
+  /* action card */
+  .action { border-radius:14px; padding:18px 20px; border:2px solid var(--line); background:var(--panel); }
+  .action h2 { margin:0 0 8px; font-size:22px; }
+  .action .line { font-size:16px; margin:4px 0; }
+  .action .warn { color:var(--warn); font-size:14px; margin-top:6px; }
+  .action .btns { display:flex; gap:10px; margin-top:14px; flex-wrap:wrap; }
+  .tone-signal { border-color:var(--warn); background:#2a2214; box-shadow:0 0 24px rgba(224,160,48,.25); }
+  .tone-signal h2 { color:var(--warn); }
+  .tone-trade { border-color:var(--accent); background:#152033; } .tone-trade h2 { color:var(--accent); }
+  .tone-exit { border-color:var(--down); background:#2b1616; } .tone-exit h2 { color:var(--down); }
+  .tone-win { border-color:var(--up); background:#12261f; } .tone-win h2 { color:var(--up); }
+  .tone-loss { border-color:var(--down); background:#2b1616; } .tone-loss h2 { color:var(--down); }
+  .tone-done h2, .tone-idle h2, .tone-wait h2 { color:var(--text); }
+  .tone-watch h2 { color:#9cc3ff; }
+  /* scorecard */
+  .score { display:grid; grid-template-columns: repeat(8, 1fr); gap:10px; }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .tile small { color:var(--mute); font-size:12px; display:block; }
+  .tile b { font-size:22px; font-variant-numeric:tabular-nums; }
+  .pos { color:var(--up); } .neg { color:var(--down); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card h3 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); display:flex; justify-content:space-between; }
+  table { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
+  td, th { padding:6px 8px; text-align:right; border-bottom:1px solid var(--line); }
+  th { color:var(--mute); font-weight:500; font-size:12px; }
+  td:nth-child(-n+3), th:nth-child(-n+3) { text-align:left; }
+  .charts { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  .chart { height:340px; }
+  details.box { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  details.box > summary { cursor:pointer; font-weight:600; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:14px; margin-top:12px; }
+  .small table { font-size:12px; } .small td, .small th { padding:3px 5px; }
+  tr.atm td { background:#1d2430; } td.wall { color:var(--warn); font-weight:600; }
+  .chk { font-size:13px; padding:1px 0; } .chk.ok { color:var(--up); } .chk.no { color:var(--mute); }
+  ol.help li { margin:6px 0; }
+  @media (max-width: 1000px) { .score { grid-template-columns: repeat(4, 1fr); } .charts, .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Nifty Options Desk</h1>
+    <span class="price" id="price">—</span>
+    <span class="mute" id="clock"></span>
+    <span class="pill" id="feed">—</span>
+    <span class="spacer"></span>
+    <button class="practice" onclick="startPractice('bull')">▶ Practice CALL day</button>
+    <button class="practice" onclick="startPractice('bear')">▶ Practice PUT day</button>
+    <button id="authBtn" class="primary">Connect Groww</button>
+    <button class="danger" id="killBtn" title="Stop all new trades today">Stop trading today</button>
+  </header>
+
+  <div id="practicebar"></div>
+  <div id="action" class="action">Loading…</div>
+
+  <div class="score" id="score"></div>
+
+  <div class="card"><h3><span>Today's trades</span><span id="tradesHdr"></span></h3><div id="trades" class="mute">No trades yet.</div></div>
+
+  <div class="charts">
+    <div class="card"><h3><span>NIFTY 50 · 5 min (entry chart)</span><span class="mute">EMA 9 blue · 15 purple · 20 orange</span></h3><div class="chart" id="c5"></div></div>
+    <div class="card"><h3><span>NIFTY 50 · 15 min (context chart)</span><span id="src15" class="mute"></span></h3><div class="chart" id="c15"></div></div>
+  </div>
+
+  <details class="box"><summary>How to use this</summary>
+    <ol class="help">
+      <li><b>Before 9:15</b> — click <b>Connect Groww</b> (one click each morning; Groww's login expires at 6 AM).</li>
+      <li><b>9:15–9:40</b> — nothing to do. The big box says “Wait”. The opening candles decide the day's direction.</li>
+      <li><b>9:40–11:00</b> — the box says “Watching”. When <b>every</b> rule passes it turns orange: <b>SIGNAL: BUY …</b>
+          with exactly what to buy, the limit price, where to book profit and where the stop loss is.</li>
+      <li>Place that order yourself in the <b>Groww app</b> (Groww doesn't allow apps to place orders). Then click
+          <b>“I took this trade”</b> so the desk tracks it — or <b>Skip</b>.</li>
+      <li>While in the trade the box is blue and shows live profit/loss. When it's time to exit it turns red: <b>EXIT — sell now</b>.</li>
+      <li>The <b>scorecard</b> counts CALL and PUT signals, wins, losses, profit booked, loss booked and net P&amp;L for the day.</li>
+      <li><b>Practice day</b> replays a whole scripted session in ~3 minutes (same screens, same rules), so you can rehearse any time.</li>
+    </ol>
+    <div class="mute">Money settings (capital, lots, daily profit/loss stop) are in <b>config/guardrails.yaml</b>. Trading rules are in <b>config/rules.yaml</b>.</div>
+  </details>
+
+  <details class="box" id="detailsBox"><summary>Show details (rule checklist, option chain, signal log)</summary>
+    <div class="grid2">
+      <div class="card"><h3><span>Chart rules right now</span><span id="evalBar" class="mute"></span></h3><div id="snap" class="mute">—</div></div>
+      <div class="card"><h3><span>Option-chain rules right now</span></h3><div id="chainRead" class="mute">—</div></div>
+      <div class="card small"><h3><span>Option chain (Groww)</span><span id="chainHdr" class="mute"></span></h3><div id="chain" class="mute">—</div></div>
+      <div class="card"><h3><span>Signal log (incl. setups the option chain rejected)</span></h3><div id="log" class="mute">—</div>
+        <h3 style="margin-top:14px"><span>Guardrails (config/guardrails.yaml)</span></h3><div id="guard" class="mute"></div></div>
+    </div>
+  </details>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

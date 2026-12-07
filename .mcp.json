@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "nifty-desk": {
+      "command": "python3",
+      "args": ["local_mcp/desk_server.py"]
+    }
+  }
+}

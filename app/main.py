@@ -1,0 +1,645 @@
+"""Nifty Options Desk — localhost server (Groww-only data).
+
+Run:  ./run.sh   then open http://localhost:8000
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import time
+from pathlib import Path
+
+import yaml
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import chain as ch
+from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
+from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
+from datetime import datetime, time as dtime
+
+from .indicators import IST, ema, ist_date
+from .mcp_client import MCPClient, MCPError
+from .rules import Engine, Series, validate
+from .trading import JOURNAL, Desk, journal, next_expiry
+
+ROOT = Path(__file__).resolve().parent.parent
+CFG = ROOT / "config"
+PORT = 8000
+
+oauth = GrowwOAuth(redirect_uri=GROWW_CALLBACK)
+mcp = MCPClient(MCP_URL, oauth.access_token)
+
+
+def load(name: str) -> dict:
+    return yaml.safe_load((CFG / name).read_text()) or {}
+
+
+def _live_ready():
+    if not oauth.access_token():
+        return False, "Groww not authorized: click Authorize with Groww"
+    return True, ""
+
+
+live = GrowwFeed("groww", mcp.call_tool, RealClock(), lambda: load("groww_tools.yaml"), _live_ready)
+S = {"provider": live, "mock": None, "dry_done": False, "desk": Desk(), "candles": {"5m": [], "15m": []}, "chain": None, "chain_at": 0,
+     "snapshot": {}, "chain_view": None, "last_eval_bar": None, "rules_errors": [], "status": "", "error": None,
+     "last_update": None, "wake": 0}
+
+
+def now() -> float:
+    return S["provider"].clock.now()
+
+
+def dry() -> bool:
+    return S["provider"].name == "dryrun"
+
+
+def effective_guard() -> dict:
+    g = load("guardrails.yaml")
+    if dry():
+        g["mode"] = "paper"  # dry run never sends real orders
+        g["kill_switch"] = False  # practice is simulation; the kill switch guards real days
+    return g
+
+
+async def tick() -> None:
+    p = S["provider"]
+    ok, why = p.ready()
+    S["status"] = why
+    if not ok:
+        return
+    rules, guard = load("rules.yaml"), effective_guard()
+    S["rules_errors"] = validate(rules)
+    t = now()
+    S["candles"] = {tf: await p.candles(tf) for tf in TF_SECONDS}
+    if dry() or t - S["chain_at"] > 20 or S["chain"] is None:
+        S["chain"], S["chain_at"] = await p.option_chain(), t
+    S["last_update"] = time.time()
+    if dry() and datetime.fromtimestamp(t, IST).time() >= dtime(15, 31):
+        S["mock"].clock.pause()  # practice day is over: freeze and show the summary
+        S["dry_done"] = True
+    desk: Desk = S["desk"]
+    c5 = S["candles"]["5m"]
+    desk.mark(S["chain"], c5, rules, guard, t)
+    desk.expire(guard, t)
+    if S["chain"] and S["chain"]["rows"]:
+        sm = ch.summary(S["chain"])
+        ccfg = rules.get("chain", {})
+        S["chain_view"] = {"summary": sm, "checks": {sd: ch.checks(sd, sm, ccfg) for sd in ("CE", "PE")},
+                           "band": ch.iv_band(sm["atm_iv"], ccfg, False)}
+    if S["rules_errors"] or not c5:
+        return
+    idx, hits, snap = Engine(rules).latest(S["candles"], t)
+    S["snapshot"] = snap
+    if idx is None:
+        return
+    S["last_eval_bar"] = c5[idx]["t"]
+    if t - (c5[idx]["t"] + TF_SECONDS["5m"]) < 600:  # only fresh candles raise signals
+        for h in hits:
+            sig = desk.make_signal(h, S["chain"], rules, guard, t, c5[: idx + 1])
+            if sig and sig["status"] == "pending" and auto_paper(guard):
+                auto_take(sig, guard, t)  # paper auto-trader: takes it (or skips it, with the reason) on its own
+            elif sig and sig["status"] == "pending" and dry():
+                S["mock"].clock.pause()  # dry run: hold the clock so you can review and approve
+    if day_over(t) and not S.get("report_saved"):
+        S["report_saved"] = save_report(t)
+
+
+def auto_paper(guard: dict) -> bool:
+    """Automatic trading exists ONLY for paper trades. Live modes never auto-trade."""
+    return guard.get("mode") == "paper" and bool(guard.get("auto_trade"))
+
+
+def auto_take(sig: dict, guard: dict, t: float) -> None:
+    desk: Desk = S["desk"]
+    # Size like a risk manager: the stop loss must fit inside what's left of today's loss limit.
+    budget = guard.get("max_daily_loss_inr", 1e9) + min(0.0, desk.realised_today(t))
+    per_lot = sig["sl_pts"] * sig["lot_size"]
+    fit = int(budget // per_lot) if per_lot > 0 else sig["lots"]
+    if fit < sig["lots"]:
+        if fit <= 0:
+            sig.update(status="skipped", skip_reason=f"stop loss risk ₹{per_lot:,.0f}/lot is more than the ₹{budget:,.0f} loss budget left today")
+            desk._j("auto_skip", id=sig["id"], reason=sig["skip_reason"])
+            return
+        sig["auto_note"] = f"sized down {sig['lots']}→{fit} lot so the stop loss fits the daily loss limit"
+        sig.update(lots=fit, qty=fit * sig["lot_size"])
+        sig.update(reward_inr=round(sig["target_pts"] * sig["qty"]), risk_inr=round(sig["sl_pts"] * sig["qty"]),
+                   capital_needed=round(sig["entry_premium"] * sig["qty"]))
+    v = desk.check_guardrails(guard, sig, t)
+    if v:
+        sig.update(status="skipped", skip_reason="; ".join(v))
+        desk._j("auto_skip", id=sig["id"], reason=sig["skip_reason"])
+        return
+    sig["status"] = "approved"
+    pos = desk.open_paper(sig, t)
+    pos.update(auto=True, note=sig.get("auto_note"))
+
+
+def day_over(t: float) -> bool:
+    if dry():
+        return bool(S["dry_done"])
+    n = datetime.fromtimestamp(t, IST)
+    return n.weekday() < 5 and (n.hour, n.minute) >= (15, 30) and bool(S["desk"].today_positions(t) or S["desk"].signals)
+
+
+def charges(p: dict) -> float:
+    """Rough Groww F&O option-buy costs for one round trip (estimate, check your contract note):
+    ₹20 brokerage per order, NSE txn 0.0353% of premium turnover, STT 0.1% on the sell side,
+    stamp duty 0.003% on the buy side, SEBI fee ₹10/crore, GST 18% on brokerage + txn + SEBI."""
+    buy, sell = p["entry_premium"] * p["qty"], (p.get("exit_premium") or p["ltp"]) * p["qty"]
+    brk, txn, sebi = 40.0, 0.000353 * (buy + sell), 1e-6 * (buy + sell)
+    return round(brk + txn + sebi + 0.18 * (brk + txn + sebi) + 0.001 * sell + 0.00003 * buy, 2)
+
+
+def day_report(t: float) -> dict:
+    desk: Desk = S["desk"]
+    today = ist_date(int(t))
+    pos = list(reversed(desk.today_positions(t)))
+    sigs = [x for x in reversed(desk.signals) if ist_date(int(x["created"])) == today]
+    def cnt(side, done):  # bought = opened, sold = closed
+        return sum(p["side"] == side and (p["status"] == "closed" if done else True) for p in pos)
+    gross = round(sum(p["pnl_inr"] for p in pos))
+    cost = round(sum(charges(p) for p in pos))
+    trades = [{"side": p["side"], "contract": p["contract"], "symbol": p["trading_symbol"], "qty": p["qty"],
+               "buy_time": _hm(p["opened"]), "buy": p["entry_premium"],
+               "sell_time": _hm(p["closed"]) if p["status"] == "closed" else None,
+               "sell": p.get("exit_premium"), "reason": p.get("exit_reason"), "pnl_inr": p["pnl_inr"],
+               "auto": p.get("auto", False), "note": p.get("note")} for p in pos]
+    not_taken = [{"time": _hm(x["created"]), "side": x["side"], "status": x["status"],
+                  "why": "; ".join(x.get("filtered_by") or x.get("blocked_by") or [x.get("skip_reason") or x["status"]])}
+                 for x in sigs if x["status"] not in ("approved",)]
+    return {"date": str(today), "practice": dry(), "mode": effective_guard().get("mode"),
+            "call_bought": cnt("CE", False), "call_sold": cnt("CE", True),
+            "put_bought": cnt("PE", False), "put_sold": cnt("PE", True),
+            "wins": sum(p["status"] == "closed" and p["pnl_inr"] > 0 for p in pos),
+            "losses": sum(p["status"] == "closed" and p["pnl_inr"] <= 0 for p in pos),
+            "gross_inr": gross, "charges_inr": cost, "net_inr": gross - cost, "trades": trades, "not_taken": not_taken}
+
+
+def save_report(t: float) -> str:
+    r = day_report(t)
+    out = ROOT / "data" / "reports"
+    out.mkdir(parents=True, exist_ok=True)
+    name = f"{r['date']}-practice-{'call' if S['mock'].scenario == 'bull' else 'put'}" if r["practice"] else r["date"]
+    (out / f"{name}.json").write_text(json.dumps(r, indent=2, default=str))
+    L = [f"# Paper trading report: {r['date']}{' (practice)' if r['practice'] else ''}", "",
+         f"CALL: {r['call_bought']} bought, {r['call_sold']} sold · PUT: {r['put_bought']} bought, {r['put_sold']} sold",
+         f"Won {r['wins']} · Lost {r['losses']} · Gross ₹{r['gross_inr']:+,} · Charges ≈ ₹{r['charges_inr']:,} · Net ≈ ₹{r['net_inr']:+,}", "",
+         "| Side | Contract | Qty | Buy | Sell | Exit reason | P&L |", "|---|---|---|---|---|---|---|"]
+    for x in r["trades"]:
+        L.append(f"| {x['side']} | {x['contract']} | {x['qty']} | {x['buy_time']} ₹{x['buy']:.2f} | "
+                 f"{(x['sell_time'] or '-')} ₹{(x['sell'] or 0):.2f} | {x['reason'] or 'open'} | ₹{x['pnl_inr']:+,.0f} |")
+    if r["not_taken"]:
+        L += ["", "Setups not traded:"] + [f"- {x['time']} {x['side']}: {x['status']}: {x['why']}" for x in r["not_taken"]]
+    (out / f"{name}.md").write_text("\n".join(L) + "\n")
+    journal("day_report", **{k: v for k, v in r.items() if k not in ("trades", "not_taken")})
+    return name
+
+
+async def loop() -> None:
+    while True:
+        try:
+            await tick()
+            S["error"] = None
+        except Exception as e:  # noqa: BLE001 — keep running, show the error in the UI
+            S["error"] = f"{type(e).__name__}: {e}"[:400]
+        S["wake"] = time.time() + (1 if dry() else (10 if is_market_open(time.time()) else 30))
+        while time.time() < S["wake"]:
+            await asyncio.sleep(0.25)
+
+
+async def callback_listener() -> None:
+    """Listens on Groww's allow-listed redirect (localhost:52155/oauth/callback) and forwards to /auth/callback."""
+    import uvicorn
+    from urllib.parse import urlparse
+    from fastapi import FastAPI as _F
+
+    cb = _F()
+    path = urlparse(GROWW_CALLBACK).path
+
+    @cb.get(path)
+    async def _forward(request: Request):
+        return RedirectResponse(f"http://localhost:{PORT}/auth/callback?{request.url.query}")
+
+    port = urlparse(GROWW_CALLBACK).port
+    servers = [uvicorn.Server(uvicorn.Config(cb, host=h, port=port, log_level="warning")) for h in ("127.0.0.1", "::1")]
+    for srv in servers:
+        srv.install_signal_handlers = lambda: None
+    await asyncio.gather(*(srv.serve() for srv in servers), return_exceptions=True)
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    task = asyncio.create_task(loop())
+    cb_task = asyncio.create_task(callback_listener())
+    yield
+    task.cancel()
+    cb_task.cancel()
+
+
+app = FastAPI(title="Nifty Options Desk", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-store"})
+
+
+# ── Groww authorization ──────────────────────────────────────────────────────
+@app.get("/auth/login")
+async def auth_login():
+    try:
+        return RedirectResponse(await oauth.authorize_url())
+    except Exception as e:  # noqa: BLE001
+        return HTMLResponse(f"<h3>Could not start Groww login</h3><pre>{e}</pre><a href='/'>back</a>", 502)
+
+
+@app.get("/auth/callback")
+async def auth_callback(request: Request):
+    q = request.query_params
+    if "error" in q:
+        return HTMLResponse(f"<h3>Groww login cancelled</h3><pre>{q.get('error')}: {q.get('error_description', '')}</pre><a href='/'>back</a>", 400)
+    try:
+        await oauth.handle_callback(q["code"], q["state"])
+        mcp.reset()
+        journal("groww_authorized")
+        S["wake"] = 0
+    except Exception as e:  # noqa: BLE001
+        return HTMLResponse(f"<h3>Groww login failed</h3><pre>{e}</pre><a href='/'>back</a>", 400)
+    return RedirectResponse("/")
+
+
+@app.post("/auth/logout")
+def auth_logout():
+    oauth.logout()
+    mcp.reset()
+    return {"ok": True}
+
+
+@app.get("/api/groww/tools")
+async def groww_tools():
+    try:
+        tools = await mcp.list_tools(refresh=True)
+    except MCPError as e:
+        raise HTTPException(401, str(e))
+    return {"server": mcp.server_info, "tools": [
+        {"name": t["name"], "description": t.get("description", ""), "input_schema": t.get("inputSchema")} for t in tools]}
+
+
+@app.post("/api/groww/call")
+async def groww_call(body: dict = Body(...)):
+    """Read-only passthrough for exploring Groww tools. Order-type tools are refused here."""
+    name = body.get("tool", "")
+    if any(w in name.lower() for w in ("order", "place", "modify", "cancel", "exit", "buy", "sell")):
+        raise HTTPException(403, "Order-type tools can only run through Approve on a signal.")
+    try:
+        return {"result": await mcp.call_tool(name, body.get("arguments", {}))}
+    except MCPError as e:
+        raise HTTPException(400, str(e))
+
+
+# ── dry run ──────────────────────────────────────────────────────────────────
+def _build_mock(scenario: str, speed: float, base: float = 25900.0) -> GrowwMock:
+    """Find a scripted session where the price rules fire, then place OI walls so R4–R6 also pass."""
+    rules = load("rules.yaml")
+    eng = Engine(rules)
+    mock = GrowwMock(scenario, speed, base)
+    side = "CE" if scenario == "bull" else "PE"
+    end_of_day = mock.clock.start + 7 * 3600
+    def accept(m: GrowwMock) -> bool:
+        cs = {tf: parse_candles(m._t_fetch_historical_candle_data({"interval_in_minutes": TF_SECONDS[tf] // 60}, end_of_day))
+              for tf in TF_SECONDS}
+        series = {tf: Series(c, rules) for tf, c in cs.items()}
+        for i, b in enumerate(cs["5m"]):
+            if ist_date(b["t"]) != m.day:
+                continue
+            hits = [h for h in eng.evaluate_at(series, i) if h["side"] == side]
+            if hits:
+                m.set_levels(hits[0]["spot"])
+                t_sig = b["t"] + 300
+                oi = parse_oi(m._t_get_open_interest_analysis({}, t_sig))
+                rows = [{"strike": k, "CE": {"oi": c, "iv": None}, "PE": {"oi": p, "iv": None}}
+                        for k, c, p in zip(oi["strikes"], oi["ce_oi"], oi["pe_oi"])]
+                sm = ch.summary({**oi, "rows": rows})
+                return all(c["pass"] for c in ch.checks(side, sm, rules.get("chain", {})))
+        return False
+
+    mock.build(accept)
+    mock.clock.real0 = time.time()
+    return mock
+
+
+@app.post("/api/dryrun/start")
+def dryrun_start(body: dict = Body(default={})):
+    scenario = body.get("scenario", "bull")
+    speed = float(body.get("speed", 120))
+    base = (S["chain"] or {}).get("spot") if not dry() else None  # start the mock near the real Nifty level
+    mock = _build_mock(scenario, speed, float(base or 25900))
+    feed = GrowwFeed("dryrun", mock.call_tool, mock.clock, lambda: load("groww_tools.yaml"))
+    S.update(provider=feed, mock=mock, dry_done=False, desk=Desk(journal_on=False), candles={"5m": [], "15m": []}, chain=None, chain_at=0,
+             snapshot={}, chain_view=None, last_eval_bar=None, status="", wake=0, report_saved=None)
+    return {"ok": True, "scenario": scenario, "speed": speed, "seed": mock.seed,
+            "support": mock.support, "resistance": mock.resistance}
+
+
+@app.post("/api/dryrun/control")
+def dryrun_control(body: dict = Body(...)):
+    """pause | resume | speed (float) | jump ("HH:MM" sim time today)."""
+    if not dry():
+        raise HTTPException(409, "not in dry run")
+    c = S["mock"].clock
+    if body.get("action") == "pause":
+        c.pause()
+    elif body.get("action") == "resume":
+        c.resume()
+    if "speed" in body:
+        c.start, c.real0, c.speed = c.now(), time.time(), float(body["speed"])
+    if "jump" in body:
+        h, m = map(int, body["jump"].split(":"))
+        d = S["mock"].day
+        from datetime import datetime as _dt
+        from .indicators import IST as _IST
+        c.jump(_dt(d.year, d.month, d.day, h, m, tzinfo=_IST).timestamp())
+    return {"ok": True, "now": c.now(), "paused": c.frozen is not None, "speed": c.speed}
+
+
+@app.post("/api/dryrun/stop")
+def dryrun_stop():
+    S.update(provider=live, mock=None, dry_done=False, desk=Desk(), candles={"5m": [], "15m": []}, chain=None, chain_at=0,
+             snapshot={}, chain_view=None, last_eval_bar=None, wake=0, report_saved=None)
+    return {"ok": True}
+
+
+# ── plain-language summary & "what to do now" ───────────────────────────────
+def _hm(ts: float) -> str:
+    return datetime.fromtimestamp(ts, IST).strftime("%H:%M")
+
+
+def day_summary(t: float) -> dict:
+    desk: Desk = S["desk"]
+    today = ist_date(int(t))
+    sigs = [x for x in desk.signals if ist_date(int(x["created"])) == today]
+    real = [x for x in sigs if x.get("strike")]            # passed ALL rules → a tradeable signal
+    filtered = [x for x in sigs if x["status"] == "filtered"]  # price rules passed, option-chain rules said no
+    pos = desk.today_positions(t)
+    closed = [p for p in pos if p["status"] == "closed"]
+    wins = [p for p in closed if p["pnl_inr"] > 0]
+    losses = [p for p in closed if p["pnl_inr"] <= 0]
+    open_p = [p for p in pos if p["status"] == "open"]
+    return {
+        "call_signals": sum(x["side"] == "CE" for x in real), "put_signals": sum(x["side"] == "PE" for x in real),
+        "filtered_call": sum(x["side"] == "CE" for x in filtered), "filtered_put": sum(x["side"] == "PE" for x in filtered),
+        "trades": len(pos), "wins": len(wins), "losses": len(losses),
+        "profit_booked": round(sum(p["pnl_inr"] for p in wins)), "loss_booked": round(sum(p["pnl_inr"] for p in losses)),
+        "net": round(sum(p["pnl_inr"] for p in closed)), "open_pnl": round(sum(p["pnl_inr"] for p in open_p)),
+        "trade_rows": [{"id": p["id"], "side": p["side"], "contract": p["contract"], "symbol": p["trading_symbol"],
+                        "qty": p["qty"], "in": _hm(p["opened"]), "out": _hm(p["closed"]) if p["status"] == "closed" else None,
+                        "entry": p["entry_premium"], "exit": p.get("exit_premium"), "ltp": p.get("ltp"),
+                        "target": p["target_premium"], "sl": p["sl_premium"], "pts": p["pnl_pts"], "inr": p["pnl_inr"],
+                        "status": p["status"], "reason": p.get("exit_reason")} for p in reversed(pos)],
+    }
+
+
+def guide(t: float, guard: dict, rules: dict) -> dict:
+    """One plain-language instruction for right now."""
+    desk: Desk = S["desk"]
+    n = datetime.fromtimestamp(t, IST)
+    hm = (n.hour, n.minute)
+    live = not dry()
+    sess = rules.get("session", {})
+    start = tuple(map(int, sess.get("no_entry_before", "09:40").split(":")))
+    end = tuple(map(int, sess.get("no_entry_after", "11:00").split(":")))
+    if live and S["status"]:
+        return {"tone": "idle", "title": "Connect Groww first", "lines": [S["status"], "Or click “Practice day” to rehearse with a scripted session."]}
+    if day_over(t) and not any(p["status"] == "open" for p in desk.positions):
+        r = day_report(t)
+        return {"tone": "done", "title": ("Practice day finished" if dry() else "Day closed") + f": net ≈ ₹{r['net_inr']:+,}",
+                "report": True,
+                "lines": [f"CALL: {r['call_bought']} bought, {r['call_sold']} sold  ·  PUT: {r['put_bought']} bought, {r['put_sold']} sold",
+                          f"Won {r['wins']} · Lost {r['losses']} · Gross ₹{r['gross_inr']:+,} · Charges ≈ ₹{r['charges_inr']:,} · Net ≈ ₹{r['net_inr']:+,}",
+                          f"Full report saved in data/reports/{S.get('report_saved') or r['date']}.md"
+                          + (" · Click “Practice CALL/PUT day” to run another." if dry() else "")]}
+    pend = next((x for x in desk.signals if x["status"] == "pending" and x.get("strike")), None)
+    if pend:
+        tracking = dry() or guard.get("mode") == "paper"
+        exp = pend["created"] + guard.get("signal_valid_seconds", 120)
+        return {"tone": "signal", "title": f"SIGNAL: BUY {pend['contract']}", "signal_id": pend["id"], "tracking": tracking,
+                "lines": [f"1. In Groww, BUY {pend['qty']} qty ({pend['lots']} lot) of {pend['trading_symbol']} — LIMIT order at ₹{pend['entry_premium']:.2f}",
+                          f"2. Book profit at ₹{pend['target_premium']:.2f}  (+{pend['target_pts']:.1f} pts = +₹{pend['reward_inr']:,.0f})",
+                          f"3. Stop loss at ₹{pend['sl_premium']:.2f}  (−{pend['sl_pts']:.1f} pts = −₹{pend['risk_inr']:,.0f})",
+                          f"Decide by {_hm(exp)} — the signal expires after that." + (" (Practice clock is paused until you choose.)" if dry() else "")],
+                "warnings": pend.get("warnings", [])}
+    op = next((p for p in desk.positions if p["status"] == "open"), None)
+    if op:
+        sign = "+" if op["pnl_pts"] >= 0 else ""
+        who = "AUTO PAPER TRADE" if op.get("auto") else ("PAPER TRADE" if op["kind"] == "paper" else "IN TRADE")
+        return {"tone": "trade", "title": f"{who}: BOUGHT {op['contract']}",
+                "lines": [f"Now ₹{op['ltp']:.2f}  ({sign}{op['pnl_pts']:.2f} pts, {sign}₹{op['pnl_inr']:,.0f}) — bought at ₹{op['entry_premium']:.2f}",
+                          f"Book profit at ₹{op['target_premium']:.2f}  ·  Stop loss at ₹{op['sl_premium']:.2f}",
+                          "The desk exits on target, stop loss, an engulfing / 2 opposite candles (R10), or at 15:20."
+                          + (f"  ({op['note']})" if op.get("note") else "")]}
+    last = next((p for p in desk.positions if p["status"] == "closed"), None)
+    if last and t - last["closed"] < 600:
+        good = last["pnl_inr"] > 0
+        real = last["kind"] == "live" or (live and not last.get("auto"))  # you hold it in Groww: tell you to sell
+        what = f"SELL {last['qty']} qty of {last['trading_symbol']} in Groww now" if real else f"{'Auto paper: ' if last.get('auto') else ''}SOLD {last['contract']}"
+        return {"tone": "exit" if real else ("win" if good else "loss"),
+                "title": f"EXIT — {last['exit_reason']}" if real else (f"Profit booked: +₹{last['pnl_inr']:,.0f}" if good else f"Loss booked: ₹{last['pnl_inr']:,.0f}"),
+                "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"]}
+    if live and not is_market_open(t):
+        return {"tone": "idle", "title": "Market closed", "lines": ["NSE opens 9:15 on the next trading day; signals can appear 9:40–11:00.",
+                "Meanwhile, click “Practice CALL day” or “Practice PUT day” to rehearse."]}
+    friendly = {"max trades": "You've taken today's maximum number of trades.", "loss limit": "Daily loss limit reached: stop for today.",
+                "profit target": "Daily profit target reached: well done, stop for today.", "kill switch": "You pressed “Stop trading today”."}
+    stops = [msg for v in desk.check_guardrails(guard, {"lots": 1}, t, at_creation=True)
+             for k, msg in friendly.items() if k in v]
+    if stops:
+        return {"tone": "done", "title": "Done for today", "lines": stops + ["No new signals will be raised today."]}
+    if hm < start:
+        op_sig = None
+        for x in (S["snapshot"].get("call_confluence") or {}).get("conditions", []):
+            if x.get("a") == "opening_signal":
+                op_sig = x.get("a_val")
+        return {"tone": "wait", "title": "Wait — opening candles forming (9:15–9:40)",
+                "lines": ["No trades before 9:40 (rule 1). The first two candles decide the day's direction (rule 3).",
+                          "Opening so far: " + ("not complete yet" if op_sig is None else {1.0: "both green → CALL side", -1.0: "both red → PUT side"}.get(op_sig, "mixed / small → waiting for a break"))]}
+    if hm > end:
+        return {"tone": "done", "title": "Entry window closed (after 11:00)", "lines": ["Rule 1: no new trades after 11:00. Come back tomorrow at 9:40."]}
+    snap = S["snapshot"]
+    c, p_ = snap.get("call_confluence", {}), snap.get("put_confluence", {})
+    cv = S["chain_view"]
+    lean = ""
+    if cv:
+        ok = {sd: all(x["pass"] for x in cv["checks"][sd]) for sd in ("CE", "PE")}
+        lean = ("Option chain OK for CALL side" if ok["CE"] else "Option chain OK for PUT side" if ok["PE"]
+                else f"Option chain not supportive yet (PCR {cv['summary']['pcr']}, support {cv['summary']['support']}, resistance {cv['summary']['resistance']})")
+    return {"tone": "watch", "title": "Watching for a setup…",
+            "lines": [f"CALL setup: {c.get('passed', 0)} of {c.get('total', 7)} chart rules met  ·  PUT setup: {p_.get('passed', 0)} of {p_.get('total', 7)} met",
+                      lean, "A signal appears only when ALL chart rules AND option-chain rules pass on a closed 5-min candle."]}
+
+
+# ── state & charts ───────────────────────────────────────────────────────────
+@app.get("/api/state")
+def api_state():
+    guard, rules = effective_guard(), load("rules.yaml")
+    t = now()
+    c5 = S["candles"]["5m"]
+    desk: Desk = S["desk"]
+    cv = S["chain_view"]
+    rows = []
+    if S["chain"] and cv:
+        atm = cv["summary"]["atm"]
+        rows = [r for r in S["chain"]["rows"] if abs(r["strike"] - atm) <= 300]
+    p = S["provider"]
+    m = S["mock"]
+    return {
+        "now": t, "feed": p.name, "dry_run": dry(),
+        "dry": {"scenario": m.scenario, "speed": m.clock.speed, "support": m.support,
+                "resistance": m.resistance, "paused": m.clock.frozen is not None} if dry() else None,
+        "market_open": is_market_open(t),
+        "auth": oauth.status(),
+        "status": S["status"], "error": S["error"], "last_update": S["last_update"],
+        "spot": (S["chain"] or {}).get("spot") or (c5[-1]["c"] if c5 else None),
+        "rules_name": rules.get("name"), "rules_errors": S["rules_errors"],
+        "snapshot": S["snapshot"], "last_eval_bar": S["last_eval_bar"],
+        "chain_view": cv, "chain_rows": rows,
+        "guardrails": guard,
+        "signals": desk.signals[:30], "positions": desk.positions[:30],
+        "realised_today": desk.realised_today(t),
+        "summary": day_summary(t), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "report": day_report(t) if day_over(t) else None, "dry_done": S["dry_done"],
+        "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
+    }
+
+
+@app.get("/api/report")
+def api_report():
+    return day_report(now())
+
+
+@app.get("/api/candles")
+def api_candles(tf: str = "5m", limit: int = 400):
+    if tf not in TF_SECONDS:
+        raise HTTPException(400, "tf must be 5m or 15m")
+    allc = S["candles"][tf]
+    c = allc[-limit:]
+    closes = [b["c"] for b in allc]
+    off = len(closes) - len(c)
+    e9, e15, e20 = (ema(closes, n)[off:] for n in (9, 15, 20))
+    st = Series(allc, load("rules.yaml")).get("supertrend_dir")[off:] if allc else []
+    return {"tf": tf, "feed": S["provider"].name, "candles": c, "ema9": e9, "ema15": e15, "ema20": e20,
+            "supertrend_dir": st}
+
+
+@app.post("/api/refresh")
+async def force_refresh():
+    await tick()
+    return {"ok": True}
+
+
+# ── rules ────────────────────────────────────────────────────────────────────
+@app.get("/api/rules")
+def api_rules():
+    r = load("rules.yaml")
+    return {"rules": r, "errors": validate(r)}
+
+
+@app.get("/api/backtest")
+def api_backtest():
+    """Price rules only, on the candles the Groww feed has loaded (Groww has no historical option
+    chain, so R4–R8 can't be replayed)."""
+    r = load("rules.yaml")
+    errs = validate(r)
+    if errs:
+        raise HTTPException(400, {"errors": errs})
+    cs = S["candles"]
+    if not cs["5m"]:
+        raise HTTPException(409, "No Groww candles loaded yet.")
+    res = Engine(r).backtest(cs)
+    res.update(feed=S["provider"].name, days=len({ist_date(b["t"]) for b in cs["5m"]}),
+               note="Price rules only (R1–R3, R13–R18, R10 exits), index points. R4–R8 need the live option chain.")
+    return res
+
+
+# ── approvals & orders ───────────────────────────────────────────────────────
+def _find(sig_id: str) -> dict:
+    for s in S["desk"].signals:
+        if s["id"] == sig_id:
+            return s
+    raise HTTPException(404, "signal not found")
+
+
+@app.post("/api/signals/{sig_id}/reject")
+def reject(sig_id: str):
+    s = _find(sig_id)
+    if s["status"] == "pending":
+        s["status"] = "rejected"
+    if dry():
+        S["mock"].clock.resume()
+    return s
+
+
+@app.post("/api/signals/{sig_id}/approve")
+async def approve(sig_id: str, body: dict = Body(default={})):
+    s = _find(sig_id)
+    guard = effective_guard()
+    desk: Desk = S["desk"]
+    t = now()
+    desk.expire(guard, t)
+    v = desk.check_guardrails(guard, s, t)
+    if v:
+        raise HTTPException(409, {"blocked_by": v})
+    mode = guard.get("mode")
+    if mode == "paper":
+        s["status"] = "approved"
+        pos = desk.open_paper(s, t)
+        if dry():
+            S["mock"].clock.resume()
+        return {"signal": s, "position": pos}
+    if mode == "live_approval" and not dry():
+        if body.get("confirm") != s["contract"]:
+            raise HTTPException(400, "Live order needs confirm = exact contract text.")
+        spec = load("groww_tools.yaml").get("place_order") or {}
+        if not spec.get("tool"):
+            raise HTTPException(409, {"blocked_by": ["place_order tool not mapped in config/groww_tools.yaml"]})
+        subs = {"trading_symbol": s["trading_symbol"], "quantity": s["qty"], "price": s["entry_premium"],
+                "transaction_type": "BUY", "product": guard.get("product", "MIS"),
+                "order_type": guard.get("order_type", "LIMIT")}
+        args = {k: (v.format(**subs) if isinstance(v, str) else v) for k, v in (spec.get("args") or {}).items()}
+        s["status"] = "approved"
+        journal("live_order_request", id=sig_id, tool=spec["tool"], args=args)
+        try:
+            res = await mcp.call_tool(spec["tool"], args)
+        except MCPError as e:
+            s["status"] = "order_failed"
+            journal("live_order_error", id=sig_id, error=str(e))
+            raise HTTPException(502, str(e))
+        journal("live_order_response", id=sig_id, response=res)
+        pos = desk.open_paper(s, t)
+        pos.update(kind="live", broker_response=res)
+        return {"signal": s, "position": pos}
+    raise HTTPException(409, {"blocked_by": [f"mode is {mode}: no orders"]})
+
+
+@app.post("/api/kill")
+def kill_switch():
+    """One-way from the UI: turns the kill switch ON. Turning it off is done in guardrails.yaml."""
+    path = CFG / "guardrails.yaml"
+    path.write_text(path.read_text().replace("kill_switch: false", "kill_switch: true"))
+    for s in S["desk"].signals:
+        if s["status"] == "pending":
+            s["status"] = "expired"
+    journal("kill_switch_on")
+    S["wake"] = 0
+    return {"ok": True}
+
+
+@app.get("/api/journal")
+def api_journal(limit: int = 200):
+    if not JOURNAL.exists():
+        return []
+    return [json.loads(x) for x in JOURNAL.read_text().splitlines()[-limit:]]

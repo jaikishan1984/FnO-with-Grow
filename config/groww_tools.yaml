@@ -1,0 +1,29 @@
+# Groww MCP tools the desk uses (verified against mcp.groww.in v1.10.0 on 2026-12-07).
+# The dry-run mock answers these same tool names with the same payload shapes.
+
+candles:                 # NIFTY 50 index OHLC (index candles have no volume on Groww)
+  tool: fetch_historical_candle_data
+  args: {company_name: "Nifty 50", segment: "INDEX", last_n_days: 7}   # interval_in_minutes added per timeframe
+
+oi_analysis:             # PCR, total Call/Put OI, ATM, per-strike OI (21 strikes), nearest expiry
+  tool: get_open_interest_analysis
+  args: {symbol: "NIFTY", expiry_date: null, view: "oi_analysis"}
+
+greeks:                  # IV, delta, theta per contract (max 20 per call)
+  tool: get_greeks_for_fno_contract
+  args: {}
+  strikes_each_side: 4   # ATM ±4 strikes × CE/PE = 18 contracts
+
+ltp:                     # option premium, volume, OI per contract
+  tool: get_ltp
+  args: {segment: "FNO", query_type: "fno"}
+
+positions:
+  tool: get_my_trading_positions_today
+  args: {}
+
+# Groww's MCP has NO order-placement tool (only get_order_details), so live orders can't be sent from
+# the desk. Real orders are placed by you in the Groww app; the desk tracks the trade as a paper position.
+place_order:
+  tool: ""
+  args: {}

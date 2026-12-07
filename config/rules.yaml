@@ -1,0 +1,93 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# INTRADAY RULES — from "Nifty Options Buying Trade rules- raw" (Google Sheet, 20 rules).
+# Edit via the /nifty-rules skill. Rule numbers (R#) refer to the sheet.
+#
+# Operands: close | open | high | low | ema_<n> | rsi_<n> | atr_<n> | supertrend_dir (+1 up / −1 down)
+#           | opening_signal (5m only: +1 CALL / −1 PUT / 0 no trade — see `opening:` below)
+#           | prev_day_high | prev_day_low | orb_high | orb_low | a plain number
+# Ops:      gt | lt | gte | lte | cross_above | cross_below | rising | falling  (rising/falling need no b)
+# Every condition names its timeframe (5m or 15m). Evaluated on CLOSED candles only.
+# ─────────────────────────────────────────────────────────────────────────────
+name: sheet-rules-v1
+underlying: NIFTY
+entry_timeframe: 5m          # R13: trade is placed on the 5-min; 15-min gives context
+
+session:                     # R1: entries only 09:40–11:00 (candle close time)
+  no_entry_before: "09:40"
+  no_entry_after: "11:00"
+
+opening:                     # R3: 1st candle 09:15–09:30, 2nd 09:30–09:40
+  first_candle_minutes: 15
+  second_candle_minutes: 10
+  min_body_points: 10        # either body under 10 pts = no pressure = no trade (R2/R3)
+  # opposite colours → wait for a 5-min CLOSE above 1st-candle high (CALL) / below its low (PUT)
+
+orb_minutes: 15
+supertrend: {period: 10, multiplier: 3}
+
+# R18 confluence: every condition below must pass on the same closed 5-min candle.
+setups:
+  - id: call_confluence
+    side: CE
+    all:
+      - {tf: 5m,  op: gt,          a: opening_signal, b: 0}   # R3 opening candles say CALL
+      - {tf: 5m,  op: gt,          a: supertrend_dir, b: 0}   # R14 Supertrend UP on 5m …
+      - {tf: 15m, op: gt,          a: supertrend_dir, b: 0}   # … and on 15m
+      - {tf: 5m,  op: gt,          a: close,  b: ema_20}      # R15 candle above 20 EMA
+      - {tf: 5m,  op: cross_above, a: ema_9,  b: ema_15}      # R16 9 EMA crosses above 15 EMA on THIS candle (kept strict by user's choice, 2026-12-07)
+      - {tf: 5m,  op: gt,          a: rsi_14, b: 50}          # R17 momentum: RSI above 50 …
+      - {tf: 5m,  op: rising,      a: rsi_14}                 # … and rising
+
+  - id: put_confluence
+    side: PE
+    all:
+      - {tf: 5m,  op: lt,          a: opening_signal, b: 0}
+      - {tf: 5m,  op: lt,          a: supertrend_dir, b: 0}
+      - {tf: 15m, op: lt,          a: supertrend_dir, b: 0}
+      - {tf: 5m,  op: lt,          a: close,  b: ema_20}
+      - {tf: 5m,  op: cross_below, a: ema_9,  b: ema_15}
+      - {tf: 5m,  op: lt,          a: rsi_14, b: 50}
+      - {tf: 5m,  op: falling,     a: rsi_14}
+
+# Option-chain rules (R4–R8) — ENFORCED on every signal using Groww's live option chain
+# (nearest weekly expiry). A setup that passes the price rules but fails any of these is shown
+# as "filtered" with the reason, and never becomes a tradeable signal.
+chain:
+  pcr:                       # R4  PCR = total Put OI / total Call OI
+    put_below: 0.80          #     below 0.80 → PUT only
+    call_above: 1.20         #     above 1.20 → CALL only
+    no_trade_between: [1.00, 1.10]   # sideways → no trade
+    scalp_between: [1.10, 1.20]      # scalping only (flagged on the signal)
+    # 0.80–1.00 is not covered by the sheet → treated as neutral (doesn't block)
+  oi_equal_band_pct: 5       # R5  buy the side with LOWER total OI; within 5% = "roughly equal" → no trade
+  near_points: 60            # R6  CALL only within 60 pts of support (max Put OI); PUT within 60 of resistance (max Call OI)
+  iv_band:                   # R7  ATM IV → strike band
+    itm_below: 15
+    otm_above: 20
+  band_strikes: 2            # R8  candidates per band (e.g. ITM = 1–2 strikes in the money)
+                             #     pick: highest delta + lowest theta + lowest OI (rank sum); never on cheapness
+
+option:
+  strike_step: 50
+  expiry: nearest_weekly
+  expiry_weekday: 1          # 0=Mon … 1=Tue. NIFTY weekly expiry has been Tuesday since Sep 2025 — verify; holidays not handled
+  # R11: on expiry day OTM is never used (enforced in code)
+
+exits:
+  # R9 stop: 10 index pts BEYOND support (CALL) / resistance (PUT); falls back to the recent swing
+  # low/high when price is already past the wall. Distance clamped to 15–60 index pts (never too tight).
+  sl_buffer_points: 10
+  swing_lookback: 6
+  min_sl_points: 15
+  max_sl_points: 60
+  # R20 book ~20 option-premium points; R10 capped earlier if the opposite OI wall is closer.
+  premium_target_points: 20
+  index_target_points: 40    # used only by the price-only backtest (≈20 premium pts at 0.5 delta)
+  # R10 exits on closed 5-min candles:
+  engulfing_exit: true       # opposite candle whose BODY fully engulfs the previous candle
+  opposite_candles_exit: 2   # 2 consecutive opposite candles
+  square_off: "15:20"
+
+backtest:                    # mirrors guardrails so the backtest trades like the desk would
+  max_trades_per_day: 2
+  min_minutes_between_trades: 30
