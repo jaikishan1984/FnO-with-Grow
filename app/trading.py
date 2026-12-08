@@ -32,6 +32,11 @@ def next_expiry(weekday: int, now: float) -> date:
     return n.date() + timedelta(days=days)
 
 
+def advisory(g: dict) -> bool:
+    """Guardrails are advisory (warn, don't block) only for paper / signal modes. Real-money modes stay strict."""
+    return g.get("enforcement") == "advisory" and g.get("mode") in ("paper", "signal_only")
+
+
 def _hm(s: str) -> tuple[int, int]:
     h, m = s.split(":")
     return int(h), int(m)
@@ -39,6 +44,7 @@ def _hm(s: str) -> tuple[int, int]:
 
 class Desk:
     def __init__(self, journal_on: bool = True):
+        self.soft: list[str] = []
         self.signals: list[dict] = []
         self.positions: list[dict] = []
         self.seen: set[tuple] = set()
@@ -47,6 +53,38 @@ class Desk:
     def _j(self, event, **kw):
         if self.journal_on:
             journal(event, **kw)
+
+    def restore_today(self, now: float) -> "Desk":
+        """After a restart, reload today's signals and paper trades from the journal (open trades keep being managed,
+        and the day's ₹ profit/loss stop still counts them)."""
+        if not JOURNAL.exists():
+            return self
+        today = datetime.fromtimestamp(now, IST).date()
+        sigs, pos = {}, {}
+        for line in JOURNAL.read_text().splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if datetime.fromtimestamp(e.get("ts", 0), IST).date() != today:
+                continue
+            ev = e.pop("event", None)
+            e.pop("ts", None)
+            if ev == "signal" and e.get("id"):
+                sigs[e["id"]] = e
+            elif ev in ("paper_open", "paper_close") and e.get("id"):
+                pos[e["id"]] = {**pos.get(e["id"], {}), **e}
+        for x in sigs.values():
+            if x.get("status") == "pending":
+                x["status"] = "approved" if x["id"] in pos else "expired"
+            if x.get("setup") and x.get("bar_time"):
+                self.seen.add((x["setup"], x["bar_time"]))
+        self.signals = sorted(sigs.values(), key=lambda x: -x.get("created", 0))
+        self.positions = sorted(pos.values(), key=lambda p: -p.get("opened", 0))
+        for p in self.positions:
+            p.setdefault("auto", p.get("kind") == "paper")  # paper trades are only auto-taken today
+            p.setdefault("pnl_pts", 0.0); p.setdefault("pnl_inr", 0.0); p.setdefault("ltp", p["entry_premium"])
+        return self
 
     # ── signals ──────────────────────────────────────────────────────────────
     def make_signal(self, hit: dict, chain: dict | None, rules: dict, guard: dict, now: float,
@@ -76,9 +114,11 @@ class Desk:
         band = ch.iv_band(s["atm_iv"], ccfg, expiry_day)
         lot = (chain or {}).get("lot_size") or guard.get("lot_size", 65)  # Groww's lot size wins
         max_prem = guard.get("max_premium_per_unit_inr")
-        opt = ch.pick_strike(chain, s, side, band, {**ccfg, "strike_step": opt_cfg.get("strike_step", 50)}, max_prem)
+        opt = ch.pick_strike(chain, s, side, band, {**ccfg, "strike_step": opt_cfg.get("strike_step", 50),
+                             "premium_target_points": ex.get("premium_target_points", 20)}, max_prem)
         if not opt:
-            sig.update(status="filtered", filtered_by=[f"R7/R8: no {band} strike within premium limit ₹{max_prem}"])
+            what = "ITM" if ccfg.get("strike_pick") == "move" else band
+            sig.update(status="filtered", filtered_by=[f"R7/R8: no {what} strike within premium limit ₹{max_prem}"])
             return self._push(sig)
         look = bars_5m[-ex.get("swing_lookback", 6):]
         lv = ch.trade_levels(side, s["spot"], s, opt, ex, min(b["l"] for b in look), max(b["h"] for b in look))
@@ -88,7 +128,8 @@ class Desk:
             fit = int(capital // (opt["ltp"] * lot)) if opt["ltp"] else 0
             if fit < lots:
                 sig["capital_note"] = f"{lots} lot(s) need ₹{opt['ltp'] * lot * lots:,.0f}; capital ₹{capital:,} fits {fit}"
-                lots = fit
+                if not advisory(guard):
+                    lots = fit
         qty = lots * lot
         sig.update({
             "band": band, "strike": opt["strike"], "trading_symbol": opt["symbol"],
@@ -105,17 +146,23 @@ class Desk:
             warns.append(f"Stop-loss risk ₹{sig['risk_inr']:,.0f} is more than your daily loss limit ₹{guard['max_daily_loss_inr']:,}")
         if sig.get("capital_note"):
             warns.append(sig["capital_note"])
+        if any(c.get("breakout") for c in sig["chain_checks"]):
+            warns.append("Breakout entry (R6+): price is beyond the OI wall; stop sits 10 pts behind the broken wall")
         if lv["target_capped_by_wall"]:
             warns.append(f"Target capped: OI wall {lv['wall']} is closer than 20 premium pts")
         if sig["scalp_only"]:
             warns.append("PCR 1.10–1.20: SCALP ONLY (R4)")
         if expiry_day:
             warns.append("Expiry day: ATM/ITM only, no holding (R11)")
-        sig["warnings"] = warns
         blocks = self.check_guardrails(guard, sig, now, at_creation=True)
+        warns += [f"Guardrail (advisory): {w}" for w in self.soft]
+        sig["warnings"] = warns
         if lots == 0:
             blocks.append(sig["capital_note"])
-        if blocks:
+        day_only = blocks and all("daily loss limit" in x or "daily profit target" in x for x in blocks)
+        if day_only and guard.get("mode") == "paper" and guard.get("auto_trade") and guard.get("observe_after_stop", True):
+            sig["after_day_stop"] = blocks  # stays pending: auto paper tracks it as OBSERVED (not counted)
+        elif blocks:
             sig.update(status="blocked", blocked_by=blocks)
         return self._push(sig)
 
@@ -132,14 +179,36 @@ class Desk:
                 s["status"] = "expired"
 
     # ── guardrails ───────────────────────────────────────────────────────────
-    def today_positions(self, now: float) -> list[dict]:
+    def today_positions(self, now: float, observed: bool = False) -> list[dict]:
+        """Today's trades that COUNT. observed=True → only the ones tracked after the day's ₹ stop (not counted)."""
         d = ist_date(int(now))
-        return [p for p in self.positions if ist_date(int(p["opened"])) == d]
+        return [p for p in self.positions if ist_date(int(p["opened"])) == d and bool(p.get("observed")) == observed]
+
+    def day_stop(self, g: dict, now: float) -> str | None:
+        """'profit' / 'loss' once today's counted P&L hits the hard ₹ limit (user, 2026-12-08: ±₹2,500)."""
+        r = self.realised_today(now)
+        if g.get("max_daily_loss_inr") and -r >= g["max_daily_loss_inr"]:
+            return "loss"
+        if g.get("max_daily_profit_inr") and r >= g["max_daily_profit_inr"]:
+            return "profit"
+        return None
 
     def realised_today(self, now: float) -> float:
         return sum(p.get("pnl_inr", 0) for p in self.today_positions(now) if p["status"] == "closed")
 
     def check_guardrails(self, g: dict, sig: dict, now: float, at_creation: bool = False) -> list[str]:
+        """Returns the violations that BLOCK. In advisory mode (guardrails.yaml `enforcement: advisory`, paper and
+        signal modes only) only the kill switch, one-open-position and square-off block; the rest land in self.soft."""
+        v = self._all_guardrails(g, sig, now, at_creation)
+        if not advisory(g):
+            self.soft = []
+            return v
+        hard_keys = ("kill switch", "signal_only", "already open", "square-off", "signal is ",
+                     "daily loss limit", "daily profit target")  # user, 2026-12-08: ₹ day limits are hard stops
+        self.soft = [x for x in v if not any(k in x for k in hard_keys)]
+        return [x for x in v if any(k in x for k in hard_keys)]
+
+    def _all_guardrails(self, g: dict, sig: dict, now: float, at_creation: bool = False) -> list[str]:
         v = []
         n = datetime.fromtimestamp(now, IST)
         if g.get("kill_switch"):
@@ -175,7 +244,8 @@ class Desk:
         pos = {k: sig[k] for k in ("id", "contract", "trading_symbol", "side", "strike", "qty", "lots",
                                    "entry_premium", "target_premium", "sl_premium", "target_pts", "sl_pts",
                                    "index_sl", "index_target")}
-        pos.update(kind="paper", entry_spot=sig["spot"], entry_bar=sig["bar_time"], opened=now, status="open",
+        pos["target_on"] = sig.get("target_on", "index")
+        pos.update(kind="paper", observed=bool(sig.get("observed")), entry_spot=sig["spot"], entry_bar=sig["bar_time"], opened=now, status="open",
                    ltp=sig["entry_premium"], pnl_pts=0.0, pnl_inr=0.0)
         self.positions.insert(0, pos)
         self._j("paper_open", **pos)
@@ -200,11 +270,25 @@ class Desk:
             p["pnl_pts"] = round(ltp - p["entry_premium"], 2)
             p["pnl_inr"] = round(p["pnl_pts"] * p["qty"], 0)
             reason = None
-            if ltp >= p["target_premium"]:
+            spot = (chain or {}).get("spot")
+            if spot:
+                p["spot_now"] = spot
+            if ex.get("mode") == "fixed" and spot:
+                sg = 1 if p["side"] == "CE" else -1
+                if p.get("target_on") == "premium":
+                    if ltp >= p["target_premium"]:
+                        reason = f"target (+{ltp - p['entry_premium']:.1f} option pts)"
+                    elif sg * (spot - p["index_sl"]) <= 0:
+                        reason = f"stop loss (NIFTY {spot:.0f}, −{ex.get('index_sl_points', 25)} pts)"
+                elif sg * (spot - p["index_target"]) >= 0:
+                    reason = f"target (NIFTY {spot:.0f}, +{ex.get('index_target_points', 20)} pts)"
+                elif sg * (spot - p["index_sl"]) <= 0:
+                    reason = f"stop loss (NIFTY {spot:.0f}, −{ex.get('index_sl_points', 25)} pts)"
+            elif ltp >= p["target_premium"]:
                 reason = "target"
             elif ltp <= p["sl_premium"]:
                 reason = "stop loss"
-            else:
+            if not reason:
                 ei = next((k for k, b in enumerate(closed) if b["t"] == p["entry_bar"]), None)
                 if ei is not None:
                     for j in range(max(ei + 1, p.get("checked_to", ei) + 1), len(closed)):
@@ -217,5 +301,16 @@ class Desk:
             if not reason and past_sq:
                 reason = "square-off 15:20"
             if reason:
-                p.update(status="closed", closed=now, exit_premium=ltp, exit_reason=reason)
+                p.update(status="closed", closed=now, exit_premium=ltp, exit_reason=reason, exit_spot=spot or p.get("spot_now"))
                 self._j("paper_close", **p)
+
+
+def moves(p: dict) -> dict:
+    """Option points earned vs how far NIFTY moved for them (CALL: up, PUT: down = positive)."""
+    out_px = p.get("exit_premium") if p["status"] == "closed" else p.get("ltp")
+    sp_in, sp_out = p.get("entry_spot"), p.get("exit_spot") if p["status"] == "closed" else p.get("spot_now")
+    sg = 1 if p["side"] == "CE" else -1
+    return {"option_pts": round((out_px or p["entry_premium"]) - p["entry_premium"], 2),
+            "nifty_in": sp_in, "nifty_out": sp_out,
+            "nifty_move": round(sg * (sp_out - sp_in), 1) if sp_in and sp_out else None,
+            "target_on": p.get("target_on", "index")}

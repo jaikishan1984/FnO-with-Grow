@@ -42,6 +42,12 @@
   .tone-loss { border-color:var(--down); background:#2b1616; } .tone-loss h2 { color:var(--down); }
   .tone-done h2, .tone-idle h2, .tone-wait h2 { color:var(--text); }
   .tone-watch h2 { color:#9cc3ff; }
+  .tone-watch.lean-CE { border-color:#1d4d47; background:#10201b; } .tone-watch.lean-CE h2 { color:var(--up); }
+  .tone-watch.lean-PE { border-color:#5a2726; background:#241414; } .tone-watch.lean-PE h2 { color:var(--down); }
+  .watch { margin-top:12px; max-width:520px; }
+  .watch table { font-size:15px; } .watch td { text-align:left; padding:5px 8px; }
+  .watch tr.pick td { background:#1d2a3a; font-weight:700; }
+  .plan { margin-top:8px; font-size:14px; }
   /* scorecard */
   .score { display:grid; grid-template-columns: repeat(8, 1fr); gap:10px; }
   .tile { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
@@ -63,6 +69,11 @@
   tr.atm td { background:#1d2430; } td.wall { color:var(--warn); font-weight:600; }
   .chk { font-size:13px; padding:1px 0; } .chk.ok { color:var(--up); } .chk.no { color:var(--mute); }
   ol.help li { margin:6px 0; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .chip { font-size:12px; padding:3px 8px; border-radius:999px; border:1px solid var(--line); color:var(--mute); }
+  .chip small { opacity:.75; margin-left:4px; }
+  .chip.c-ce { color:var(--up); border-color:#1d4d47; background:#12261f; }
+  .chip.c-pe { color:var(--down); border-color:#5a2726; background:#2b1616; }
   @media (max-width: 1000px) { .score { grid-template-columns: repeat(4, 1fr); } .charts, .grid2 { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -85,6 +96,8 @@
 
   <div class="score" id="score"></div>
 
+  <div class="card" id="catchupCard" style="display:none"><h3><span>Since 9:15: what your rules did (incl. while the desk was off)</span><span id="catchupHdr" class="mute"></span></h3><div id="catchup" class="mute"></div></div>
+
   <div class="card"><h3><span>Today's trades</span><span id="tradesHdr"></span></h3><div id="trades" class="mute">No trades yet.</div></div>
 
   <div class="charts">
@@ -95,8 +108,8 @@
   <details class="box"><summary>How to use this</summary>
     <ol class="help">
       <li><b>Before 9:15</b> — click <b>Connect Groww</b> (one click each morning; Groww's login expires at 6 AM).</li>
-      <li><b>9:15–9:40</b> — nothing to do. The big box says “Wait”. The opening candles decide the day's direction.</li>
-      <li><b>9:40–11:00</b> — the box says “Watching”. When <b>every</b> rule passes it turns orange: <b>SIGNAL: BUY …</b>
+      <li><b>9:15–9:30</b>: watching mode. Indicators collect data, no signals. At <b>9:30</b> the box shows the day's side: 🟢 GREEN (CALL) or 🔴 RED (PUT).</li>
+      <li><b>9:30–12:15</b>: action mode, a buy check on every closed 5-min candle (9:35, 9:40 …). When <b>every</b> rule passes it turns orange: <b>SIGNAL: BUY …</b>
           with exactly what to buy, the limit price, where to book profit and where the stop loss is.</li>
       <li>Place that order yourself in the <b>Groww app</b> (Groww doesn't allow apps to place orders). Then click
           <b>“I took this trade”</b> so the desk tracks it — or <b>Skip</b>.</li>
@@ -108,6 +121,7 @@
   </details>
 
   <details class="box" id="detailsBox"><summary>Show details (rule checklist, option chain, signal log)</summary>
+    <div class="card" style="margin-top:12px"><h3><span>Market strength (12 indicators)</span><span id="strengthHdr" class="mute"></span></h3><div id="strength" class="mute"></div></div>
     <div class="grid2">
       <div class="card"><h3><span>Chart rules right now</span><span id="evalBar" class="mute"></span></h3><div id="snap" class="mute">—</div></div>
       <div class="card"><h3><span>Option-chain rules right now</span></h3><div id="chainRead" class="mute">—</div></div>
@@ -117,6 +131,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=20261208h"></script>
 </body>
 </html>

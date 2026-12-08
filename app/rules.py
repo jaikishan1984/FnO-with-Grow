@@ -8,7 +8,9 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from .indicators import IST, atr, body_engulfs, day_levels, ema, ist_date, opening_signal, rsi, supertrend_dir
+from .indicators import (IST, adx, atr, body_engulfs, cpr, day_levels, ema, ext_atr, ist_date, macd_hist, opening_signal,
+                         pullback, rsi, supertrend_dir, vol_ratio, vwap, day_room)
+from . import strength
 from .groww_data import TF_SECONDS
 
 OPS = {
@@ -22,7 +24,10 @@ OPS = {
     "falling": lambda a, b, pa, pb: pa is not None and a < pa,    # b ignored
 }
 UNARY = {"rising", "falling"}
-OPERAND = re.compile(r"^(close|open|high|low|supertrend_dir|prev_day_high|prev_day_low|orb_high|orb_low|opening_signal|(ema|rsi|atr)_(\d+))$")
+OPERAND = re.compile(r"^(close|open|high|low|supertrend_dir|prev_day_high|prev_day_low|orb_high|orb_low|opening_signal"
+                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down"
+                     r"|(ema|rsi|atr)_(\d+))$")
+TFS = {**TF_SECONDS, "fut5m": 300}  # fut5m = NIFTY futures 5m candles (have volume → VWAP)
 
 
 class Series:
@@ -47,6 +52,26 @@ class Series:
             o = self.cfg.get("opening", {})
             s = opening_signal(c, o.get("first_candle_minutes", 15), o.get("second_candle_minutes", 10),
                                o.get("min_body_points", 10))
+        elif name == "pullback":
+            s = pullback(c, self.get("ema_9"))
+        elif name == "ext_atr":
+            s = ext_atr(c, self.get("ema_20"), self.get("atr_14"))
+        elif name == "macd_hist":
+            s = macd_hist(closes)
+        elif name in ("adx", "pdi", "mdi"):
+            self._cache.update(adx(c, self.cfg.get("strength", {}).get("adx_period", 14)))
+            return self._cache[name]
+        elif name in ("adr", "room_up", "room_down"):
+            mr = self.cfg.get("move_room", {})
+            self._cache.update(day_room(c, mr.get("adr_days", 10), mr.get("min_days", 5)))
+            return self._cache[name]
+        elif name in ("cpr_tc", "cpr_bc", "pivot"):
+            self._cache.update(cpr(c))
+            return self._cache[name]
+        elif name == "vwap":
+            s = vwap(c)
+        elif name == "vol_ratio":
+            s = vol_ratio(c, self.cfg.get("strength", {}).get("volume_lookback", 20))
         elif name in ("prev_day_high", "prev_day_low", "orb_high", "orb_low"):
             lv = day_levels(c, self.cfg.get("orb_minutes", 15))
             self._cache.update(lv)
@@ -67,7 +92,7 @@ def validate(cfg: dict) -> list[str]:
         if s.get("side") not in ("CE", "PE"):
             errs.append(f"{s.get('id')}: side must be CE or PE")
         for cond in s.get("all", []):
-            if cond.get("tf") not in TF_SECONDS:
+            if cond.get("tf") not in TFS:
                 errs.append(f"{s.get('id')}: bad tf {cond.get('tf')}")
             if cond.get("op") not in OPS:
                 errs.append(f"{s.get('id')}: bad op {cond.get('op')}")
@@ -95,13 +120,42 @@ class Engine:
 
     def _index_at(self, candles: list[dict], tf: str, t_end: int) -> int | None:
         """Last candle of `tf` that has CLOSED by time t_end."""
-        step = TF_SECONDS[tf]
+        step = TFS[tf]
         idx = None
         for i in range(len(candles) - 1, -1, -1):
             if candles[i]["t"] + step <= t_end:
                 idx = i
                 break
         return idx
+
+    def day_bias(self, series: dict[str, Series], entry_idx: int) -> dict | None:
+        """The day's side, decided once at `day_bias.at` (default 09:30) from the 10 core strength indicators.
+        Indicators use all candles since 9:15 (and earlier days); only the decision waits for 9:30."""
+        db = self.cfg.get("day_bias", {})
+        if not db.get("enabled", True) or "15m" not in series:
+            return None
+        etf = self.cfg["entry_timeframe"]
+        c = series[etf].c
+        day = ist_date(c[entry_idx]["t"])
+        h, m = _hhmm(db.get("at", "09:30"))
+        k = None
+        for j in range(entry_idx, -1, -1):
+            if ist_date(c[j]["t"]) != day:
+                break
+            ct = datetime.fromtimestamp(c[j]["t"] + TF_SECONDS[etf], IST)
+            if (ct.hour, ct.minute) == (h, m):
+                k = j
+                break
+        if k is None:
+            return None
+        cache = self.__dict__.setdefault("_bias", {})
+        key = (day, c[k]["t"])
+        if key not in cache:
+            sc = strength.score(series, k, self.cfg)
+            ce, pe, need, gap = sc["core_CE"], sc["core_PE"], db.get("min_votes", 7), db.get("min_gap", 4)
+            side = "CE" if ce >= need and ce - pe >= gap else "PE" if pe >= need and pe - ce >= gap else None
+            cache[key] = {"side": side, "ce": ce, "pe": pe, "total": sc["core_total"], "at": f"{h}:{m:02d}"}
+        return cache[key]
 
     def evaluate_at(self, series: dict[str, Series], entry_idx: int) -> list[dict]:
         cfg = self.cfg
@@ -115,12 +169,29 @@ class Engine:
         if (close_time.hour, close_time.minute) > _hhmm(sess.get("no_entry_after", "15:00")):
             return []
         hits = []
+        bias = self.day_bias(series, entry_idx)
+        only = bias["side"] if bias and cfg.get("day_bias", {}).get("filter") else None
         for setup in cfg.get("setups", []):
+            if setup.get("enabled", True) is False:
+                continue
+            if only and setup["side"] != only:
+                continue  # trade only with the 9:30 day bias
+            nb = setup.get("not_before")  # per-setup earliest candle close, e.g. "09:40"
+            if nb and (close_time.hour, close_time.minute) < _hhmm(nb):
+                continue
             details, ok = [], True
             for cond in setup.get("all", []):
                 tf = cond["tf"]
+                opt = bool(cond.get("optional"))  # optional: shown, never blocks (user, 2026-12-08: MACD, volume)
+                if tf not in series:
+                    if opt:
+                        continue
+                    ok = False
+                    break
                 i = entry_idx if tf == etf else self._index_at(series[tf].c, tf, t_end)
                 if i is None or i < 1:
+                    if opt:
+                        continue
                     ok = False
                     break
                 if ist_date(series[tf].c[i]["t"]) != ist_date(bar["t"]) and tf != etf:
@@ -129,13 +200,25 @@ class Engine:
                 b, pb = self._val(series[tf], cond.get("b"), i)
                 passed = a is not None and b is not None and OPS[cond["op"]](a, b, pa, pb)
                 details.append({**cond, "a_val": _r(a), "b_val": _r(b), "pass": bool(passed)})
-                if not passed:
+                if not passed and not opt:
                     ok = False
             if ok:
                 sl, tgt = levels(series[etf].c, entry_idx, setup["side"], cfg.get("exits", {}))
                 hits.append({"setup": setup["id"], "side": setup["side"], "bar_time": bar["t"],
                              "close_time": t_end, "spot": bar["c"], "index_sl": sl, "index_target": tgt,
                              "conditions": details})
+        if cfg.get("strength", {}).get("enabled", True) and "15m" in series:
+            sc = strength.score(series, entry_idx, cfg)
+            for h in hits:
+                h["strength"] = sc
+            side = strength.entry_side(sc, cfg)
+            if side and not any(h["side"] == side for h in hits):
+                sl, tgt = levels(series[etf].c, entry_idx, side, cfg.get("exits", {}))
+                hits.append({"setup": f"strength_{side.lower()}", "side": side, "bar_time": bar["t"],
+                             "close_time": t_end, "spot": bar["c"], "index_sl": sl, "index_target": tgt,
+                             "strength": sc,
+                             "conditions": [{"tf": "5m", "a": x["name"], "op": "votes", "b": side, "a_val": x["detail"],
+                                             "b_val": None, "pass": x["vote"] == side} for x in sc["items"]]})
         return hits
 
     @staticmethod
@@ -158,13 +241,15 @@ class Engine:
         # condition snapshot for every setup (for the "how close are we" panel)
         snap = {}
         for setup in self.cfg.get("setups", []):
+            if setup.get("enabled", True) is False:
+                continue
             one = Engine({**self.cfg, "setups": [setup], "session": {"no_entry_before": "00:00", "no_entry_after": "23:59"}})
             bar = candles[etf][idx]
             res = []
             t_end = bar["t"] + TF_SECONDS[etf]
             for cond in setup.get("all", []):
                 tf = cond["tf"]
-                i = idx if tf == etf else one._index_at(candles[tf], tf, t_end)
+                i = None if tf not in candles else idx if tf == etf else one._index_at(candles[tf], tf, t_end)
                 if i is None or i < 1:
                     res.append({**cond, "pass": False})
                     continue
@@ -173,7 +258,11 @@ class Engine:
                 p = a is not None and b is not None and OPS[cond["op"]](a, b, pa, pb)
                 res.append({**cond, "a_val": _r(a), "b_val": _r(b), "pass": bool(p)})
             snap[setup["id"]] = {"side": setup["side"], "conditions": res,
-                                 "passed": sum(r["pass"] for r in res), "total": len(res)}
+                                 "passed": sum(r["pass"] for r in res if not r.get("optional")),
+                                 "total": sum(not r.get("optional") for r in res)}
+        if self.cfg.get("strength", {}).get("enabled", True) and "15m" in series:
+            snap["strength"] = strength.score(series, idx, self.cfg)
+            snap["strength"]["bias"] = self.day_bias(series, idx)  # None before 9:30
         return idx, hits, snap
 
     def blockers(self, series: dict[str, Series]) -> dict:
@@ -189,10 +278,14 @@ class Engine:
             if not (_hhmm(sess.get("no_entry_before", "09:15")) <= (ct.hour, ct.minute) <= _hhmm(sess.get("no_entry_after", "15:00"))):
                 continue
             for setup in self.cfg.get("setups", []):
+                if setup.get("enabled", True) is False:
+                    continue
                 fails = []
                 for cond in setup.get("all", []):
+                    if cond.get("optional"):
+                        continue
                     tf = cond["tf"]
-                    j = i if tf == etf else loose._index_at(series[tf].c, tf, t_end)
+                    j = None if tf not in series else i if tf == etf else loose._index_at(series[tf].c, tf, t_end)
                     if j is None or j < 1:
                         fails.append(cond)
                         continue
@@ -258,6 +351,9 @@ def levels(bars: list[dict], i: int, side: str, ex: dict) -> tuple[float, float]
     """
     sign = 1 if side == "CE" else -1
     entry = bars[i]["c"]
+    if ex.get("mode") == "fixed":  # tested setups: fixed NIFTY-point stop and target
+        tp = ex.get("index_move_for_target", 28) if ex.get("target_on") == "premium" else ex.get("index_target_points", 20)
+        return (round(entry - sign * ex.get("index_sl_points", 25), 2), round(entry + sign * tp, 2))
     lb = bars[max(0, i - ex.get("swing_lookback", 6) + 1): i + 1]
     buf = ex.get("sl_buffer_points", 10)
     sl = (min(b["l"] for b in lb) - buf) if sign > 0 else (max(b["h"] for b in lb) + buf)

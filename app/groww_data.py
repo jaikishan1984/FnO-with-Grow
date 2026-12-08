@@ -142,6 +142,12 @@ class GrowwFeed:
         args.update(interval_in_minutes=TF_SECONDS[tf] // 60)
         return parse_candles(await self.call_tool(tool, args))
 
+    async def futures_candles(self) -> list[dict]:
+        tool, args = self._tool("futures_candles")
+        if not tool:
+            return []
+        return parse_candles(await self.call_tool(tool, args))
+
     async def option_chain(self) -> dict:
         """Assemble a full chain: OI walls/PCR (OI analysis) + greeks and LTP for ATM ±N strikes."""
         tool, args = self._tool("oi_analysis")
@@ -288,6 +294,7 @@ class GrowwMock:
 
     def _t_fetch_historical_candle_data(self, args: dict, at: float) -> dict:
         step = int(args.get("interval_in_minutes", 5)) * 60
+        fut = args.get("segment") == "FNO" and "fut" in str(args.get("company_name", "")).lower()
         bars: dict[int, dict] = {}
         prev = None
         for t, p in self.minutes:
@@ -300,9 +307,13 @@ class GrowwMock:
                 bars[b] = {"timestamp": datetime.fromtimestamp(b, IST).strftime("%Y-%m-%dT%H:%M:%S"),
                            "open": round(o, 2), "high": round(max(o, p), 2), "low": round(min(o, p), 2),
                            "close": round(p, 2), "volume": None}  # index candles carry no volume on Groww
+                if fut:
+                    bars[b]["volume"] = 0.0
             else:
                 r = bars[b]
                 r["high"], r["low"], r["close"] = round(max(r["high"], p), 2), round(min(r["low"], p), 2), round(p, 2)
+            if fut:  # mimic futures volume: more on big moves
+                bars[b]["volume"] += 2000 + 600 * abs(p - (prev if prev is not None else p))
             prev = p
         c = list(bars.values())
         return _wrap({"coverage": {"requested": "dry run", "covered": "dry run", "complete": True},

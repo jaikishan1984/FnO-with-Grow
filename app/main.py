@@ -15,6 +15,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import catchup
 from . import chain as ch
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
@@ -23,6 +24,7 @@ from datetime import datetime, time as dtime
 from .indicators import IST, ema, ist_date
 from .mcp_client import MCPClient, MCPError
 from .rules import Engine, Series, validate
+from . import trading
 from .trading import JOURNAL, Desk, journal, next_expiry
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,7 +46,7 @@ def _live_ready():
 
 
 live = GrowwFeed("groww", mcp.call_tool, RealClock(), lambda: load("groww_tools.yaml"), _live_ready)
-S = {"provider": live, "mock": None, "dry_done": False, "desk": Desk(), "candles": {"5m": [], "15m": []}, "chain": None, "chain_at": 0,
+S = {"provider": live, "mock": None, "dry_done": False, "desk": Desk().restore_today(time.time()), "candles": {"5m": [], "15m": []}, "chain": None, "chain_at": 0,
      "snapshot": {}, "chain_view": None, "last_eval_bar": None, "rules_errors": [], "status": "", "error": None,
      "last_update": None, "wake": 0}
 
@@ -74,9 +76,28 @@ async def tick() -> None:
     rules, guard = load("rules.yaml"), effective_guard()
     S["rules_errors"] = validate(rules)
     t = now()
-    S["candles"] = {tf: await p.candles(tf) for tf in TF_SECONDS}
+    heavy = dry() or t - S.get("candles_at", 0) >= 10 or not S["candles"]["5m"]
+    try:
+        if not heavy:
+            raise _SkipCandles
+        new = {tf: await p.candles(tf) for tf in TF_SECONDS}
+        try:
+            new["fut5m"] = await p.futures_candles()  # volume for VWAP / volume surge (index has none)
+        except MCPError:
+            new["fut5m"] = S["candles"].get("fut5m", [])
+        S["candles"] = new
+        S["candles_at"] = t
+        S["candle_note"] = None
+    except _SkipCandles:
+        pass
+    except MCPError:
+        if dry() or not S["candles"]["5m"]:
+            raise
+        await ltp_candles(p, t)  # Groww's history tool is down: keep going on live prices
     if dry() or t - S["chain_at"] > 20 or S["chain"] is None:
         S["chain"], S["chain_at"] = await p.option_chain(), t
+    else:
+        await quick_prices(p)  # every 2 s: NIFTY spot + the watched strikes + any open trade
     S["last_update"] = time.time()
     if dry() and datetime.fromtimestamp(t, IST).time() >= dtime(15, 31):
         S["mock"].clock.pause()  # practice day is over: freeze and show the summary
@@ -104,8 +125,78 @@ async def tick() -> None:
                 auto_take(sig, guard, t)  # paper auto-trader: takes it (or skips it, with the reason) on its own
             elif sig and sig["status"] == "pending" and dry():
                 S["mock"].clock.pause()  # dry run: hold the clock so you can review and approve
+    if not dry():
+        if S.get("live_since_day") != ist_date(int(t)):
+            f = ROOT / "data" / "live_since.json"  # first time the desk watched today, kept across restarts
+            seen = json.loads(f.read_text()) if f.exists() else {}
+            d = str(ist_date(int(t)))
+            if d not in seen:
+                f.parent.mkdir(exist_ok=True)
+                f.write_text(json.dumps({d: t}))
+            S["live_since_day"], S["live_since"], S["catchup"], S["catchup_bar"] = ist_date(int(t)), seen.get(d, t), None, None
+        last_closed = next((b["t"] for b in reversed(c5) if b["t"] + 300 <= t), None)
+        task = S.get("catchup_task")
+        if last_closed and last_closed != S.get("catchup_bar") and (task is None or task.done()):
+            S["catchup_bar"] = last_closed
+            S["catchup_task"] = asyncio.create_task(refresh_catchup(rules, guard, t))
     if day_over(t) and not S.get("report_saved"):
         S["report_saved"] = save_report(t)
+
+
+class _SkipCandles(Exception):
+    pass
+
+
+async def quick_prices(p) -> None:
+    """2-second refresh of the live prices that matter (2 Groww get_ltp calls)."""
+    ch_ = S["chain"]
+    try:
+        raw = await p.call_tool("get_ltp", {"segment": "CASH", "query_type": "index", "search_queries": ["NIFTY"]})
+        from .groww_data import _unwrap
+        q = next((v for v in ((_unwrap(raw) or {}).get("ltp_results") or {}).values() if v.get("symbol") == "NIFTY"), None)
+        if q and q.get("ltp"):
+            ch_["spot"] = float(q["ltp"])
+        syms = {x["symbol"] for x in (S.get("watch") or {}).get("strikes", [])}
+        syms |= {pos["trading_symbol"] for pos in S["desk"].positions if pos["status"] == "open"}
+        if syms:
+            raw = await p.call_tool("get_ltp", {"segment": "FNO", "query_type": "fno", "search_queries": sorted(syms)})
+            got = {v.get("symbol"): v.get("ltp") for v in ((_unwrap(raw) or {}).get("ltp_results") or {}).values()}
+            for r in ch_["rows"]:
+                for sd in ("CE", "PE"):
+                    if got.get(r[sd].get("symbol")):
+                        r[sd]["ltp"] = got[r[sd]["symbol"]]
+        S["prices_at"] = time.time()
+    except MCPError:
+        pass  # keep the last prices; the 20-s chain refresh will catch up
+
+
+async def ltp_candles(p, t: float) -> None:
+    """Fallback when fetch_historical_candle_data fails: extend the last candles with Groww's live NIFTY price."""
+    raw = await p.call_tool("get_ltp", {"segment": "CASH", "query_type": "index", "search_queries": ["NIFTY"]})
+    from .groww_data import _unwrap
+    res = (_unwrap(raw) or {}).get("ltp_results") or {}
+    q = next((v for v in res.values() if v.get("symbol") == "NIFTY"), None)
+    if not q or not q.get("ltp"):
+        raise MCPError("Groww history and live price both unavailable")
+    px = float(q["ltp"])
+    for tf, sec in TF_SECONDS.items():
+        bars = S["candles"][tf]
+        start = int(t) - int(t) % sec
+        if bars and bars[-1]["t"] == start:
+            b = bars[-1]
+            b.update(h=max(b["h"], px), l=min(b["l"], px), c=px)
+        elif not bars or bars[-1]["t"] < start:
+            bars.append({"t": start, "o": px, "h": px, "l": px, "c": px, "v": 0})
+    S["candle_note"] = S.get("candle_note") or f"Groww's candle history is failing; candles since {_hm(t)} are built from live prices every 10 s."
+
+
+async def refresh_catchup(rules: dict, guard: dict, t: float) -> None:
+    """Replay today from 9:15 with Groww history (see app/catchup.py)."""
+    try:
+        S["catchup"] = await catchup.run(S["provider"].call_tool, S["candles"], S["chain"], rules, guard, t,
+                                         S.get("live_since"), auto_take)
+    except Exception as e:  # noqa: BLE001
+        S["catchup"] = {"ready": False, "why": f"{type(e).__name__}: {e}"[:300]}
 
 
 def auto_paper(guard: dict) -> bool:
@@ -113,13 +204,15 @@ def auto_paper(guard: dict) -> bool:
     return guard.get("mode") == "paper" and bool(guard.get("auto_trade"))
 
 
-def auto_take(sig: dict, guard: dict, t: float) -> None:
-    desk: Desk = S["desk"]
+def auto_take(sig: dict, guard: dict, t: float, desk: Desk | None = None) -> None:
+    desk = desk or S["desk"]
     # Size like a risk manager: the stop loss must fit inside what's left of today's loss limit.
     budget = guard.get("max_daily_loss_inr", 1e9) + min(0.0, desk.realised_today(t))
     per_lot = sig["sl_pts"] * sig["lot_size"]
     fit = int(budget // per_lot) if per_lot > 0 else sig["lots"]
-    if fit < sig["lots"]:
+    if fit < sig["lots"] and trading.advisory(guard):
+        sig["auto_note"] = f"advisory: stop-loss risk ₹{per_lot * sig['lots']:,.0f} exceeds the ₹{budget:,.0f} loss budget left today"
+    elif fit < sig["lots"]:
         if fit <= 0:
             sig.update(status="skipped", skip_reason=f"stop loss risk ₹{per_lot:,.0f}/lot is more than the ₹{budget:,.0f} loss budget left today")
             desk._j("auto_skip", id=sig["id"], reason=sig["skip_reason"])
@@ -129,6 +222,15 @@ def auto_take(sig: dict, guard: dict, t: float) -> None:
         sig.update(reward_inr=round(sig["target_pts"] * sig["qty"]), risk_inr=round(sig["sl_pts"] * sig["qty"]),
                    capital_needed=round(sig["entry_premium"] * sig["qty"]))
     v = desk.check_guardrails(guard, sig, t)
+    if desk.soft:
+        sig["auto_note"] = "; ".join(filter(None, [sig.get("auto_note"), "advisory: " + "; ".join(desk.soft)]))
+    if v and desk.day_stop(guard, t) and guard.get("mode") == "paper" and guard.get("observe_after_stop", True) \
+            and all("daily loss limit" in x or "daily profit target" in x for x in v):
+        # user, 2026-12-08: the day is done (hard ₹ stop) but keep watching: paper-track the signal, NOT counted
+        sig.update(status="observed", observed=True, skip_reason="; ".join(v))
+        pos = desk.open_paper(sig, t)
+        pos.update(auto=True, note="after the day stop: observed only, not counted")
+        return
     if v:
         sig.update(status="skipped", skip_reason="; ".join(v))
         desk._j("auto_skip", id=sig["id"], reason=sig["skip_reason"])
@@ -163,20 +265,26 @@ def day_report(t: float) -> dict:
         return sum(p["side"] == side and (p["status"] == "closed" if done else True) for p in pos)
     gross = round(sum(p["pnl_inr"] for p in pos))
     cost = round(sum(charges(p) for p in pos))
+    obs = list(reversed(desk.today_positions(t, observed=True)))
     trades = [{"side": p["side"], "contract": p["contract"], "symbol": p["trading_symbol"], "qty": p["qty"],
-               "buy_time": _hm(p["opened"]), "buy": p["entry_premium"],
+               "observed": bool(p.get("observed")), "buy_time": _hm(p["opened"]), "buy": p["entry_premium"],
                "sell_time": _hm(p["closed"]) if p["status"] == "closed" else None,
                "sell": p.get("exit_premium"), "reason": p.get("exit_reason"), "pnl_inr": p["pnl_inr"],
-               "auto": p.get("auto", False), "note": p.get("note")} for p in pos]
+               "auto": p.get("auto", False), "note": p.get("note"), **trading.moves(p)} for p in pos + obs]
     not_taken = [{"time": _hm(x["created"]), "side": x["side"], "status": x["status"],
                   "why": "; ".join(x.get("filtered_by") or x.get("blocked_by") or [x.get("skip_reason") or x["status"]])}
-                 for x in sigs if x["status"] not in ("approved",)]
+                 for x in sigs if x["status"] not in ("approved", "observed")]
     return {"date": str(today), "practice": dry(), "mode": effective_guard().get("mode"),
             "call_bought": cnt("CE", False), "call_sold": cnt("CE", True),
             "put_bought": cnt("PE", False), "put_sold": cnt("PE", True),
             "wins": sum(p["status"] == "closed" and p["pnl_inr"] > 0 for p in pos),
             "losses": sum(p["status"] == "closed" and p["pnl_inr"] <= 0 for p in pos),
-            "gross_inr": gross, "charges_inr": cost, "net_inr": gross - cost, "trades": trades, "not_taken": not_taken}
+            "gross_inr": gross, "charges_inr": cost, "net_inr": gross - cost, "trades": trades, "not_taken": not_taken,
+            "observed": obs_block(obs)}
+
+
+def _nm(x: dict) -> str:
+    return f"{x['nifty_move']:+.0f} ({x['nifty_in']:.0f}→{x['nifty_out']:.0f})" if x.get("nifty_move") is not None else "-"
 
 
 def save_report(t: float) -> str:
@@ -188,10 +296,25 @@ def save_report(t: float) -> str:
     L = [f"# Paper trading report: {r['date']}{' (practice)' if r['practice'] else ''}", "",
          f"CALL: {r['call_bought']} bought, {r['call_sold']} sold · PUT: {r['put_bought']} bought, {r['put_sold']} sold",
          f"Won {r['wins']} · Lost {r['losses']} · Gross ₹{r['gross_inr']:+,} · Charges ≈ ₹{r['charges_inr']:,} · Net ≈ ₹{r['net_inr']:+,}", "",
-         "| Side | Contract | Qty | Buy | Sell | Exit reason | P&L |", "|---|---|---|---|---|---|---|"]
+         "| Side | Contract | Qty | Buy | Sell | Option pts | NIFTY moved | Exit reason | P&L |", "|---|---|---|---|---|---|---|---|---|"]
     for x in r["trades"]:
         L.append(f"| {x['side']} | {x['contract']} | {x['qty']} | {x['buy_time']} ₹{x['buy']:.2f} | "
-                 f"{(x['sell_time'] or '-')} ₹{(x['sell'] or 0):.2f} | {x['reason'] or 'open'} | ₹{x['pnl_inr']:+,.0f} |")
+                 f"{(x['sell_time'] or '-')} ₹{(x['sell'] or 0):.2f} | {x['option_pts']:+.1f} | {_nm(x)} | "
+                 f"{(x['reason'] or 'open') + (' · OBSERVED after day stop, not counted' if x['observed'] else '')} | ₹{x['pnl_inr']:+,.0f} |")
+    o = r["observed"]
+    if o["trades"]:
+        L += ["", f"After the day stop the desk kept watching (not counted): {o['trades']} trades · won {o['wins']} · "
+                  f"lost {o['losses']} · ₹{o['net']:+,} booked" + (f" · open ₹{o['open_pnl']:+,}" if o["open"] else "")]
+    cu = S.get("catchup") if not r["practice"] else None
+    if cu and cu.get("ready"):
+        a = cu["all_day"]
+        L += ["", f"## If the desk had run all day from 9:15 (desk was on from {cu['live_since'] or '-'})",
+              f"CALL: {a['call_bought']} bought, {a['call_sold']} sold · PUT: {a['put_bought']} bought, {a['put_sold']} sold · "
+              f"Won {a['wins']} · Lost {a['losses']} · Net ≈ ₹{a['net_inr']:+,}", ""]
+        L += [f"- {'MISSED ' if x['missed'] else ''}{x['side']} {x['contract']} ×{x['qty']}: bought {x['buy_time']} ₹{x['buy']:.2f}, "
+              f"sold {x['sell_time'] or '-'} ₹{(x['sell'] or x['ltp']):.2f} ({x['reason'] or 'open'}) "
+              f"option {x['option_pts']:+.1f} pts · NIFTY moved {_nm(x)} · ₹{x['pnl_inr']:+,.0f}" for x in cu["trades"]]
+        L += ["", "Assumptions: " + " ".join(cu["assumptions"])]
     if r["not_taken"]:
         L += ["", "Setups not traded:"] + [f"- {x['time']} {x['side']}: {x['status']}: {x['why']}" for x in r["not_taken"]]
     (out / f"{name}.md").write_text("\n".join(L) + "\n")
@@ -206,7 +329,7 @@ async def loop() -> None:
             S["error"] = None
         except Exception as e:  # noqa: BLE001 — keep running, show the error in the UI
             S["error"] = f"{type(e).__name__}: {e}"[:400]
-        S["wake"] = time.time() + (1 if dry() else (10 if is_market_open(time.time()) else 30))
+        S["wake"] = time.time() + (1 if dry() else (2 if is_market_open(time.time()) else 30))
         while time.time() < S["wake"]:
             await asyncio.sleep(0.25)
 
@@ -369,7 +492,7 @@ def dryrun_control(body: dict = Body(...)):
 
 @app.post("/api/dryrun/stop")
 def dryrun_stop():
-    S.update(provider=live, mock=None, dry_done=False, desk=Desk(), candles={"5m": [], "15m": []}, chain=None, chain_at=0,
+    S.update(provider=live, mock=None, dry_done=False, desk=Desk().restore_today(time.time()), candles={"5m": [], "15m": []}, chain=None, chain_at=0,
              snapshot={}, chain_view=None, last_eval_bar=None, wake=0, report_saved=None)
     return {"ok": True}
 
@@ -396,12 +519,118 @@ def day_summary(t: float) -> dict:
         "trades": len(pos), "wins": len(wins), "losses": len(losses),
         "profit_booked": round(sum(p["pnl_inr"] for p in wins)), "loss_booked": round(sum(p["pnl_inr"] for p in losses)),
         "net": round(sum(p["pnl_inr"] for p in closed)), "open_pnl": round(sum(p["pnl_inr"] for p in open_p)),
+        "observed": obs_block(desk.today_positions(t, observed=True)),
         "trade_rows": [{"id": p["id"], "side": p["side"], "contract": p["contract"], "symbol": p["trading_symbol"],
                         "qty": p["qty"], "in": _hm(p["opened"]), "out": _hm(p["closed"]) if p["status"] == "closed" else None,
                         "entry": p["entry_premium"], "exit": p.get("exit_premium"), "ltp": p.get("ltp"),
                         "target": p["target_premium"], "sl": p["sl_premium"], "pts": p["pnl_pts"], "inr": p["pnl_inr"],
-                        "status": p["status"], "reason": p.get("exit_reason")} for p in reversed(pos)],
+                        "status": p["status"], "reason": p.get("exit_reason"), "observed": bool(p.get("observed")),
+                        **trading.moves(p)}
+                       for p in sorted(pos + desk.today_positions(t, observed=True), key=lambda p: p["opened"])],
     }
+
+
+def obs_block(ps: list[dict]) -> dict:
+    """Trades the desk kept watching after the day's ₹ stop (not counted in the day's P&L)."""
+    closed = [p for p in ps if p["status"] == "closed"]
+    return {"trades": len(ps), "wins": sum(p["pnl_inr"] > 0 for p in closed), "losses": sum(p["pnl_inr"] <= 0 for p in closed),
+            "net": round(sum(p["pnl_inr"] for p in closed)), "open_pnl": round(sum(p["pnl_inr"] for p in ps if p["status"] == "open")),
+            "open": next(({"contract": p["contract"], "entry": p["entry_premium"], "ltp": p["ltp"], "pts": p["pnl_pts"],
+                           "inr": p["pnl_inr"]} for p in ps if p["status"] == "open"), None)}
+
+
+PLAIN = {  # failed rule → what the desk is waiting for, in plain words
+    "room_up gte": "NIFTY has used most of today's usual range: only {v:.0f} pts of room up (needs 100)",
+    "room_down gte": "NIFTY has used most of today's usual range: only {v:.0f} pts of room down (needs 100)",
+    "rsi_14 lte": "RSI too hot ({v:.0f}): waiting for a pullback", "rsi_14 gte": "momentum too weak (RSI {v:.0f})",
+    "ext_atr lte": "price has run too far from EMA 20: waiting for a pullback",
+    "pullback gt": "waiting for a dip to the 9 EMA and a fresh green candle",
+    "pullback lt": "waiting for a bounce to the 9 EMA and a fresh red candle",
+    "adx gte": "trend not strong enough yet (ADX {v:.0f})", "pdi gt": "trend direction not confirmed (DI)",
+    "mdi gt": "trend direction not confirmed (DI)", "close gt orb_high": "not above the opening range yet",
+    "close lt orb_low": "not below the opening range yet", "close gt vwap": "futures below VWAP",
+    "close lt vwap": "futures above VWAP", "macd_hist": "MACD not confirming",
+    "supertrend_dir": "Supertrend not aligned", "ema_": "EMAs not stacked in this direction yet",
+}
+
+
+def _plain(c: dict) -> str:
+    key = f"{c['a']} {c['op']} {c.get('b') or ''}".strip()
+    for k, msg in PLAIN.items():
+        if key.startswith(k) or k in key:
+            try:
+                return msg.format(v=float(c.get("a_val") or 0))
+            except (TypeError, ValueError):
+                return msg
+    return f"{c['a']} {c['op']} {c.get('b', '')}"
+
+
+def watch_view(t: float, rules: dict, guard: dict) -> dict:
+    """The big-box summary: which side the market favours, the 3 strikes being watched, what's still missing."""
+    snap, chain_, cv = S["snapshot"] or {}, S["chain"], S["chain_view"]
+    st = snap.get("strength")
+    if not st or not chain_ or not cv:
+        return {}
+    ce, pe = st["core_CE"], st["core_PE"]  # the 10 core indicators; MACD and volume are optional
+    lean = "CE" if ce >= 7 and ce - pe >= 4 else "PE" if pe >= 7 and pe - ce >= 4 else None
+    opt = [x for x in st["items"] if x["optional"]]
+    out = {"lean": lean, "ce": ce, "pe": pe, "total": st["core_total"], "spot": chain_.get("spot"),
+           "optional_note": " · ".join(f"{x['name'].split(' (')[0]}: {'✓' if x['vote'] == lean else '—'}" for x in opt) if lean else ""}
+    sm = {**cv["summary"], "spot": chain_.get("spot") or cv["summary"]["spot"]}
+    if lean:
+        bad = [c for c in cv["checks"][lean] if not c["pass"] and c["rule"] in ("R4 PCR", "R5 OI")]
+        out["chain_ok"] = not bad
+        out["chain_note"] = "Option chain agrees" if not bad else "Option chain disagrees: " + "; ".join(c["detail"] for c in bad)
+        # closest enabled setup for this side → what's missing
+        ss = [v for k, v in snap.items() if k != "strength" and v.get("side") == lean]
+        best = max(ss, key=lambda v: v["passed"] / max(v["total"], 1), default=None)
+        if best:
+            out["waiting"] = list(dict.fromkeys(_plain(c) for c in best["conditions"] if not c["pass"] and not c.get("optional")))[:2]
+            out["ready_pct"] = round(100 * best["passed"] / max(best["total"], 1))
+    sides = [lean] if lean else ["CE", "PE"]
+    step = rules.get("option", {}).get("strike_step", 50)
+    atm = min((r["strike"] for r in chain_["rows"]), key=lambda k: abs(k - sm["spot"]))
+    rows = {r["strike"]: r for r in chain_["rows"]}
+    pick = None
+    if lean:
+        expiry_day = sm.get("expiry") == str(datetime.fromtimestamp(t, IST).date())
+        band = ch.iv_band(sm["atm_iv"], rules.get("chain", {}), expiry_day)
+        opt = ch.pick_strike(chain_, {**sm, "atm": atm}, lean, band, {**rules.get("chain", {}), "strike_step": step,
+                             "premium_target_points": rules.get("exits", {}).get("premium_target_points", 20)},
+                             guard.get("max_premium_per_unit_inr"))
+        pick = opt and opt["strike"]
+        out["band"] = band
+    strikes = []
+    if lean and opt and opt.get("candidates") and rules.get("chain", {}).get("strike_pick") == "move":
+        # ITM only: the strikes the picker weighed, each with the NIFTY move it needs for +20
+        for c in opt["candidates"][:3]:
+            leg = rows.get(c["strike"], {}).get(lean, {})
+            strikes.append({"strike": c["strike"], "side": lean, "kind": f"ITM {c['itm_by']}", "ltp": c["ltp"],
+                            "delta": c["delta"], "symbol": leg.get("symbol"), "pick": c["strike"] == pick,
+                            "move_needed": c["move_needed"]})
+        sides = []
+    for sd in sides:
+        sg = 1 if sd == "CE" else -1
+        for kind, k in ((("ITM", atm - sg * step), ("ATM", atm), ("OTM", atm + sg * step)) if lean else (("ATM", atm),)):
+            leg = rows.get(k, {}).get(sd)
+            if leg and leg.get("symbol"):
+                strikes.append({"strike": k, "side": sd, "kind": kind, "ltp": leg.get("ltp"), "delta": leg.get("delta"),
+                                "symbol": leg["symbol"], "pick": k == pick and sd == lean})
+    out["strikes"] = strikes
+    ex = rules.get("exits", {})
+    p_ = next((x for x in strikes if x["pick"]), None)
+    if p_ and p_["ltp"]:
+        d = abs(p_["delta"] or 0.5)
+        lot = chain_.get("lot_size") or guard.get("lot_size", 65)
+        lots = guard.get("default_lots", 1)
+        out["plan"] = {"contract": f"NIFTY {p_['strike']} {lean}", "symbol": p_["symbol"], "entry": p_["ltp"],
+                       "move_needed": p_.get("move_needed"),
+                       "target": round(p_["ltp"] + (ex.get("premium_target_points", 20) if ex.get("target_on") == "premium"
+                                                    else d * ex.get("index_target_points", 20)), 1),
+                       "sl": round(max(p_["ltp"] - d * ex.get("index_sl_points", 25), 0.05), 1),
+                       "lots": lots, "qty": lots * lot}
+    S["watch"] = out
+    return out
 
 
 def guide(t: float, guard: dict, rules: dict) -> dict:
@@ -423,11 +652,25 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                           f"Won {r['wins']} · Lost {r['losses']} · Gross ₹{r['gross_inr']:+,} · Charges ≈ ₹{r['charges_inr']:,} · Net ≈ ₹{r['net_inr']:+,}",
                           f"Full report saved in data/reports/{S.get('report_saved') or r['date']}.md"
                           + (" · Click “Practice CALL/PUT day” to run another." if dry() else "")]}
+    stop = desk.day_stop(guard, t)
+    if stop and not any(p["status"] == "open" for p in desk.today_positions(t)):
+        r, o = desk.realised_today(t), obs_block(desk.today_positions(t, observed=True))
+        lim = guard["max_daily_profit_inr" if stop == "profit" else "max_daily_loss_inr"]
+        lines = [f"Hard stop at {'+' if stop == 'profit' else '−'}₹{lim:,}: no more trades today. Today's P&L stays ₹{r:+,.0f}.",
+                 "The desk keeps watching: signals after the stop are paper-tracked below and NOT counted."]
+        if o["trades"]:
+            lines.append(f"Since the stop: {o['trades']} trade{'s' if o['trades'] != 1 else ''} · won {o['wins']} · lost {o['losses']} · ₹{o['net']:+,} (not counted)")
+        if o["open"]:
+            x = o["open"]
+            lines.append(f"Watching now: {x['contract']} bought ₹{x['entry']:.2f}, now ₹{x['ltp']:.2f} ({x['pts']:+.1f} pts, ₹{x['inr']:+,.0f}) · not counted")
+        return {"tone": "win" if stop == "profit" else "loss",
+                "title": f"{'✅' if stop == 'profit' else '⛔'} Day done: ₹{r:+,.0f} ({'profit' if stop == 'profit' else 'loss'} stop)",
+                "lines": lines}
     pend = next((x for x in desk.signals if x["status"] == "pending" and x.get("strike")), None)
     if pend:
         tracking = dry() or guard.get("mode") == "paper"
         exp = pend["created"] + guard.get("signal_valid_seconds", 120)
-        return {"tone": "signal", "title": f"SIGNAL: BUY {pend['contract']}", "signal_id": pend["id"], "tracking": tracking,
+        return {"tone": "signal", "title": f"✅ BUY NOW: {pend['contract']}", "signal_id": pend["id"], "tracking": tracking,
                 "lines": [f"1. In Groww, BUY {pend['qty']} qty ({pend['lots']} lot) of {pend['trading_symbol']} — LIMIT order at ₹{pend['entry_premium']:.2f}",
                           f"2. Book profit at ₹{pend['target_premium']:.2f}  (+{pend['target_pts']:.1f} pts = +₹{pend['reward_inr']:,.0f})",
                           f"3. Stop loss at ₹{pend['sl_premium']:.2f}  (−{pend['sl_pts']:.1f} pts = −₹{pend['risk_inr']:,.0f})",
@@ -439,8 +682,10 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
         who = "AUTO PAPER TRADE" if op.get("auto") else ("PAPER TRADE" if op["kind"] == "paper" else "IN TRADE")
         return {"tone": "trade", "title": f"{who}: BOUGHT {op['contract']}",
                 "lines": [f"Now ₹{op['ltp']:.2f}  ({sign}{op['pnl_pts']:.2f} pts, {sign}₹{op['pnl_inr']:,.0f}) — bought at ₹{op['entry_premium']:.2f}",
-                          f"Book profit at ₹{op['target_premium']:.2f}  ·  Stop loss at ₹{op['sl_premium']:.2f}",
-                          "The desk exits on target, stop loss, an engulfing / 2 opposite candles (R10), or at 15:20."
+                          f"Book profit at ₹{op['target_premium']:.2f} (+{op['target_pts']:.0f} option pts)  ·  Stop loss: NIFTY {op['index_sl']:.0f}",
+                          (f"NIFTY {op['entry_spot']:.0f} → {op['spot_now']:.0f} ({(1 if op['side'] == 'CE' else -1) * (op['spot_now'] - op['entry_spot']):+.0f} pts) for {op['pnl_pts']:+.1f} option pts. "
+                           if op.get("spot_now") and op.get("entry_spot") else "")
+                          + "The desk exits at the target, the stop or 15:20."
                           + (f"  ({op['note']})" if op.get("note") else "")]}
     last = next((p for p in desk.positions if p["status"] == "closed"), None)
     if last and t - last["closed"] < 600:
@@ -451,7 +696,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "title": f"EXIT — {last['exit_reason']}" if real else (f"Profit booked: +₹{last['pnl_inr']:,.0f}" if good else f"Loss booked: ₹{last['pnl_inr']:,.0f}"),
                 "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"]}
     if live and not is_market_open(t):
-        return {"tone": "idle", "title": "Market closed", "lines": ["NSE opens 9:15 on the next trading day; signals can appear 9:40–11:00.",
+        return {"tone": "idle", "title": "Market closed", "lines": ["NSE opens 9:15 on the next trading day; signals can appear 9:35–12:15 (9:15–9:30 is watching only).",
                 "Meanwhile, click “Practice CALL day” or “Practice PUT day” to rehearse."]}
     friendly = {"max trades": "You've taken today's maximum number of trades.", "loss limit": "Daily loss limit reached: stop for today.",
                 "profit target": "Daily profit target reached: well done, stop for today.", "kill switch": "You pressed “Stop trading today”."}
@@ -459,27 +704,50 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
              for k, msg in friendly.items() if k in v]
     if stops:
         return {"tone": "done", "title": "Done for today", "lines": stops + ["No new signals will be raised today."]}
+    bias_at = rules.get("day_bias", {}).get("at", "09:30")
+    bh = tuple(map(int, bias_at.split(":")))
+    if hm < bh:
+        w = watch_view(t, rules, guard)
+        now_s = (f"Right now: CALL {w['ce']}/{w['total']} · PUT {w['pe']}/{w['total']} indicators" if w else "Waiting for the first candles…")
+        return {"tone": "wait", "title": f"👀 Watching mode 9:15–{bh[0]}:{bh[1]:02d}: collecting data, no signals",
+                "lines": [now_s, f"At {bh[0]}:{bh[1]:02d} the desk decides the day: 🟢 GREEN (CALL) or 🔴 RED (PUT).",
+                          f"From {bh[0]}:{bh[1]:02d}: a buy check on every closed 5-min candle until {end[0]}:{end[1]:02d}."],
+                "watch": w or None}
     if hm < start:
-        op_sig = None
-        for x in (S["snapshot"].get("call_confluence") or {}).get("conditions", []):
-            if x.get("a") == "opening_signal":
-                op_sig = x.get("a_val")
-        return {"tone": "wait", "title": "Wait — opening candles forming (9:15–9:40)",
-                "lines": ["No trades before 9:40 (rule 1). The first two candles decide the day's direction (rule 3).",
-                          "Opening so far: " + ("not complete yet" if op_sig is None else {1.0: "both green → CALL side", -1.0: "both red → PUT side"}.get(op_sig, "mixed / small → waiting for a break"))]}
+        return {"tone": "wait", "title": f"Day decided at {bias_at}: first action candle closes {start[0]}:{start[1]:02d}",
+                "lines": [_bias_line(), f"Signals on every closed 5-min candle from {start[0]}:{start[1]:02d} to {end[0]}:{end[1]:02d}."]}
     if hm > end:
-        return {"tone": "done", "title": "Entry window closed (after 11:00)", "lines": ["Rule 1: no new trades after 11:00. Come back tomorrow at 9:40."]}
-    snap = S["snapshot"]
-    c, p_ = snap.get("call_confluence", {}), snap.get("put_confluence", {})
-    cv = S["chain_view"]
-    lean = ""
-    if cv:
-        ok = {sd: all(x["pass"] for x in cv["checks"][sd]) for sd in ("CE", "PE")}
-        lean = ("Option chain OK for CALL side" if ok["CE"] else "Option chain OK for PUT side" if ok["PE"]
-                else f"Option chain not supportive yet (PCR {cv['summary']['pcr']}, support {cv['summary']['support']}, resistance {cv['summary']['resistance']})")
-    return {"tone": "watch", "title": "Watching for a setup…",
-            "lines": [f"CALL setup: {c.get('passed', 0)} of {c.get('total', 7)} chart rules met  ·  PUT setup: {p_.get('passed', 0)} of {p_.get('total', 7)} met",
-                      lean, "A signal appears only when ALL chart rules AND option-chain rules pass on a closed 5-min candle."]}
+        took = desk.today_positions(t)
+        if not took:
+            return {"tone": "done", "title": "NO-TRADE DAY",
+                    "lines": [f"No setup passed all the rules between 9:15 and {end[0]}:{end[1]:02d}. Sitting out is part of the plan.",
+                              "Tomorrow: connect Groww before 9:15."]}
+        return {"tone": "done", "title": f"Entry window closed (after {end[0]}:{end[1]:02d})",
+                "lines": [f"No new entries after {end[0]}:{end[1]:02d}. Open trades are still managed until target, stop or 15:20."]}
+    w = watch_view(t, rules, guard)
+    if not w:
+        return {"tone": "watch", "title": "Reading the market…", "lines": ["Waiting for Groww candles and the option chain."]}
+    if w["lean"]:
+        name = "CALL" if w["lean"] == "CE" else "PUT"
+        title = f"{'🟢' if w['lean'] == 'CE' else '🔴'} {name} side is strong today: {w[w['lean'].lower()]} of {w['total']} indicators agree"
+        if w.get("optional_note"):
+            title += f"  (optional: {w['optional_note']})"
+        lines = [("Ready to BUY? Not yet: " + " · ".join(w.get("waiting") or ["waiting for the entry candle"])),
+                 w["chain_note"] if not w.get("chain_ok") else ""]
+    else:
+        title = f"⚪ No clear side yet: CALL {w['ce']}/{w['total']} · PUT {w['pe']}/{w['total']}"
+        lines = ["No trade until one side is clearly stronger."]
+    lines.insert(0, _bias_line())
+    return {"tone": "watch", "title": title, "lines": [x for x in lines if x], "watch": w,
+            "foot": f"Checking every 2 s · buy checks {start[0]}:{start[1]:02d}–{end[0]}:{end[1]:02d} on each closed 5-min candle"}
+
+
+def _bias_line() -> str:
+    b = ((S["snapshot"] or {}).get("strength") or {}).get("bias")
+    if not b:
+        return "Day bias: not decided yet (needs the 9:30 candle)."
+    tag = {"CE": "🟢 GREEN, CALL side", "PE": "🔴 RED, PUT side"}.get(b["side"], "⚪ NEUTRAL, no clear side")
+    return f"Day bias at {b['at']}: {tag} (CALL {b['ce']}/{b['total']} · PUT {b['pe']}/{b['total']}). Shown for context; setups can still fire either side."
 
 
 # ── state & charts ───────────────────────────────────────────────────────────
@@ -504,16 +772,21 @@ def api_state():
         "auth": oauth.status(),
         "status": S["status"], "error": S["error"], "last_update": S["last_update"],
         "spot": (S["chain"] or {}).get("spot") or (c5[-1]["c"] if c5 else None),
-        "rules_name": rules.get("name"), "rules_errors": S["rules_errors"],
+        "strength_cfg": rules.get("strength", {}), "rules_name": rules.get("name"), "rules_errors": S["rules_errors"],
         "snapshot": S["snapshot"], "last_eval_bar": S["last_eval_bar"],
         "chain_view": cv, "chain_rows": rows,
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
         "summary": day_summary(t), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
-        "report": day_report(t) if day_over(t) else None, "dry_done": S["dry_done"],
+        "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }
+
+
+@app.get("/api/catchup")
+def api_catchup():
+    return S.get("catchup") or {"ready": False, "why": "not computed yet (needs Groww connected and a closed 5-min candle today)"}
 
 
 @app.get("/api/report")

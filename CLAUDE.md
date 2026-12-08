@@ -20,6 +20,9 @@ so the MCP client (`app/mcp_client.py`) and local server (`local_mcp/desk_server
 - `app/indicators.py`, `app/rules.py`: indicators, price-rule engine (R1–R3, R13–R18), R10 exits, backtester
 - `app/chain.py`: option-chain rules R4 PCR, R5 OI side, R6 S/R walls, R7 IV band, R8 strike pick, R9/R20 levels
 - `app/trading.py`: signals (strike, entry/target/SL premium, ₹), guardrails, paper positions, journal
+- `app/catchup.py`: replays today from 9:15 (Groww index candles + each option contract's own 5m candles, segment FNO,
+  exact contract id) as if the desk ran all day; trades before `data/live_since.json` are flagged MISSED. Groww has no
+  OI/PCR/IV history, so chain rules use the latest snapshot (stated in the UI).
 - `app/main.py`: API + background loop (1s dry run, 10s market open, 30s otherwise); /api/dryrun/*
 - `static/`: dashboard (TradingView Lightweight Charts v4 from unpkg)
 - `config/rules.yaml` (rules, editable via the nifty-rules skill), `config/guardrails.yaml` (user-owned),
@@ -40,5 +43,15 @@ so the MCP client (`app/mcp_client.py`) and local server (`local_mcp/desk_server
 `groww-connect` (setup/auth/tool mapping), `nifty-rules` (rules → yaml + backtest), `signal-review` (explain a signal).
 Agent: `nifty-signal-analyst` (read-only).
 
-Rules source: Google Sheet "Nifty Options Buying Trade rules- raw" (R1–R20). Same-candle 9/15 EMA cross is the
-user's deliberate strict choice. Relaxations happen only when the user asks.
+Rules (2026-12-08): setups A trend pullback + B opening-range breakout, chosen by `research/` on 41 days of Groww data
+(86% hit +20 before −25, index points); sheet rules kept but disabled; strength meter display only; window 09:20–12:15;
+exits fixed +20/−25 NIFTY pts. MACD and volume are optional conditions (shown, never block; 81% on 31 trades). Guardrails are advisory in paper mode (user: rules first, guardrails secondary).
+Rules source: Google Sheet "Nifty Options Buying Trade rules- raw" (R1–R20). 9/15 EMA: 9 above 15 (CALL) / below
+(PUT) counts even if the cross happened earlier (user, 2026-12-08). A 12-indicator strength meter (`app/strength.py`,
+`strength:` in rules.yaml; VWAP/volume from NIFTY futures candles) is shown live and is a second entry path. Relaxations happen only when the user asks.
+Golden rules (user, 2026-12-08, later): target = +20 OPTION points (not index); stop NIFTY −25. Every setup needs
+`room_up`/`room_down` ≥ 100 (today's low/high + 10-day average range vs price: "can NIFTY still run 40–50?"; 81% of
+first signals reached NIFTY +28 before −25 on 41 days). Strike: ITM only (`chain.strike_pick: move`): nearest ITM strike
+whose +20 needs ≤ 28 NIFTY pts (Black-Scholes, live IV). Day stops ±₹2,500 are HARD even in advisory mode. Trades show
+option pts + NIFTY move. Paper trades/signals are restored from `data/journal.jsonl` on restart.
+After the ±₹2,500 day stop the desk keeps paper-tracking signals as `observed` (shown dimmed, NOT counted in the day's P&L).

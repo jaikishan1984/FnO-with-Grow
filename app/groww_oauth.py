@@ -61,9 +61,11 @@ class GrowwOAuth:
 
     async def _client(self) -> dict:
         client = _load(CLIENT_FILE)
+        if client and not (client.get("client_id") or "").strip():
+            client = None  # a blank client_id makes Groww's login page hang: register again
         if client and self.redirect_uri in client.get("redirect_uris", []):
             return client
-        if client and client.get("client_id"):
+        if client:
             # Groww hands out a shared pre-registered client whose allow-listed redirect URIs ignore ours.
             # Reuse it; GROWW_CALLBACK below is one of its allowed URIs.
             return client
@@ -80,6 +82,8 @@ class GrowwOAuth:
         if r.status_code >= 400:
             raise RuntimeError(f"Client registration failed ({r.status_code}): {r.text[:300]}")
         client = r.json()
+        if not (client.get("client_id") or "").strip():
+            raise RuntimeError("Groww registration returned no client_id. Click Connect Groww again in a minute.")
         client.setdefault("redirect_uris", [self.redirect_uri])
         _save(CLIENT_FILE, client)
         return client

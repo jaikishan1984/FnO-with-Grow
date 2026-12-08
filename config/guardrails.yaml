@@ -8,6 +8,9 @@
 # live_approval : clicking Approve places a REAL order on Groww (needs config/groww_tools.yaml filled)
 # Fully automated live trading is intentionally NOT implemented yet.
 mode: paper
+enforcement: advisory        # advisory (user, 2026-12-08): limits below WARN on signals/paper trades but don't block them.
+                             # Still hard: kill_switch, one open position at a time, square-off, daily ₹ profit/loss stop. strict = block as before.
+                             # Real-money modes (live_approval) are always strict.
 auto_trade: true             # paper only: the desk takes and closes trades by itself (no clicks) and writes a
                              # day report to data/reports/. false = you click “I took this trade”. Ignored in live modes.
 
@@ -18,8 +21,8 @@ max_lots_per_trade: 2        # R19 maximum 2 lots
 max_open_positions: 1
 max_trades_per_day: 2        # R1 maximum 1–2 trades a day
 min_minutes_between_trades: 30   # R1
-max_daily_profit_inr: 1500   # ← R12 stop for the day at ₹1,000 profit
-max_daily_loss_inr: 2000     # ← R12 stop for the day at ₹1,500 loss
+max_daily_profit_inr: 2500   # ← user, 2026-12-08: +₹2,500 for the day → no more trades (HARD stop, even in advisory mode)
+max_daily_loss_inr: 2500     # ← user, 2026-12-08: −₹2,500 for the day → no more trades (HARD stop, even in advisory mode)
 max_premium_per_unit_inr: 250 # never pick a strike whose premium is above this
 cooldown_minutes_after_loss: 15
 signal_valid_seconds: 120    # an unapproved signal expires after this
@@ -27,4 +30,4 @@ square_off_at: "15:20"       # R10
 product: MIS                 # intraday
 order_type: LIMIT            # R9 limit orders, not market (needs live option price from Groww)
 
-kill_switch: false          # true = refuse every new order immediately
+kill_switch: false         # true = refuse every new order immediately

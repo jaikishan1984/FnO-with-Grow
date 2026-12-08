@@ -52,12 +52,23 @@ function renderAction() {
       : `<div class="btns"><button onclick="reject('${g.signal_id}')">Skip this signal</button></div>
          <div class="warn">Tracking is off. To have the desk track trades you take, set <b>mode: paper</b> in config/guardrails.yaml.</div>`;
   }
-  const warns = (g.warnings || []).map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join("");
+  const warns = (g.warnings || []).concat(S.candle_note ? [S.candle_note] : []).map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join("");
   const r = S.report;
   const nt = g.report && r && r.not_taken.length
     ? `<details style="margin-top:10px"><summary>Setups the desk did not trade (${r.not_taken.length})</summary>${r.not_taken.map((x) => `<div class="line mute">${esc(x.time)} ${x.side === "CE" ? "CALL" : "PUT"}: ${esc(x.status)}: ${esc(x.why)}</div>`).join("")}</details>` : "";
-  setHTML("action", `<h2>${esc(g.title)}</h2>${g.lines.filter(Boolean).map((l) => `<div class="line">${esc(l)}</div>`).join("")}${warns}${btns}${nt}`);
-  $("action").className = "action tone-" + g.tone;
+  const w = g.watch;
+  let strikes = "";
+  if (w && w.strikes && w.strikes.length) {
+    const nm = (sd) => (sd === "CE" ? "CALL" : "PUT");
+    strikes = `<div class="watch"><div class="mute" style="margin-bottom:4px">${w.lean ? "Strikes I'm watching" : "At-the-money options"} · NIFTY ${fmt(w.spot)}</div>
+      <table>${w.strikes.map((x) => `<tr class="${x.pick ? "pick" : ""}"><td>${x.strike} ${nm(x.side)}</td><td class="mute">${x.kind}</td>
+        <td>₹${fmt(x.ltp)}</td><td>${x.pick ? "← my pick" : ""}</td></tr>`).join("")}</table>
+      ${w.plan ? `<div class="plan">If the signal comes: BUY <b>${w.plan.qty}</b> qty (${w.plan.lots} lot) of <b>${esc(w.plan.contract)}</b> near ₹${fmt(w.plan.entry)} ·
+        target ≈ ₹${fmt(w.plan.target)} · stop ≈ ₹${fmt(w.plan.sl)}</div>` : ""}</div>`;
+  }
+  const foot = g.foot ? `<div class="mute" style="margin-top:8px;font-size:12px">${esc(g.foot)}</div>` : "";
+  setHTML("action", `<h2>${esc(g.title)}</h2>${g.lines.filter(Boolean).map((l) => `<div class="line">${esc(l)}</div>`).join("")}${strikes}${warns}${btns}${nt}${foot}`);
+  $("action").className = "action tone-" + g.tone + (w && w.lean ? " lean-" + w.lean : "");
   if (g.tone !== lastTone) { if (g.tone === "signal") beep(880); if (g.tone === "exit") beep(440); lastTone = g.tone; }
 }
 
@@ -71,16 +82,57 @@ function renderScore() {
     tile("Net P&L today", inr(m.net, true), m.net > 0 ? "pos" : m.net < 0 ? "neg" : ""));
 }
 
+function renderStrength() {
+  if (!$("detailsBox").open) return;
+  const st = (S.snapshot || {}).strength, cfg = S.strength_cfg || {};
+  if (!st) { setHTML("strength", `<div class="mute">Waiting for a closed 5-min candle…</div>`); $("strengthHdr").textContent = ""; return; }
+  $("strengthHdr").textContent = S.last_eval_bar ? `${tIST(S.last_eval_bar)} candle · enters at ${cfg.enter_at ?? 9}+` : "";
+  const bar = (n, cls) => `<div class="bar" style="height:10px;flex:1"><i style="width:${(100 * n) / st.total}%;background:var(--${cls})"></i></div>`;
+  const chip = (x) => `<span class="chip ${x.vote === "CE" ? "c-ce" : x.vote === "PE" ? "c-pe" : ""}" title="${esc(x.detail)}">${x.vote === "CE" ? "▲" : x.vote === "PE" ? "▼" : "·"} ${esc(x.name)}${x.optional ? " (optional)" : ""} <small>${esc(x.detail)}</small></span>`;
+  setHTML("strength",
+    `<div style="display:flex;gap:10px;align-items:center"><b class="pos" style="width:120px">CALL ${st.CE}/${st.total}</b>${bar(st.CE, "up")}</div>
+     <div style="display:flex;gap:10px;align-items:center;margin-top:6px"><b class="neg" style="width:120px">PUT ${st.PE}/${st.total}</b>${bar(st.PE, "down")}</div>
+     <div class="chips">${st.items.map(chip).join("")}</div>`);
+}
+
+const nifty = (r) => r.nifty_move == null ? "—" :
+  `<span class="${r.nifty_move >= 0 ? "pos" : "neg"}">${r.nifty_move >= 0 ? "+" : ""}${Math.round(r.nifty_move)}</span> <span class="mute">(${Math.round(r.nifty_in)}→${Math.round(r.nifty_out)})</span>`;
+const opts = (r) => `<span class="${r.option_pts >= 0 ? "pos" : "neg"}">${r.option_pts >= 0 ? "+" : ""}${fmt(r.option_pts)}</span>`;
+
+function renderCatchup() {
+  const c = S.catchup;
+  $("catchupCard").style.display = S.dry_run ? "none" : "";
+  if (S.dry_run) return;
+  if (!c || !c.ready) { $("catchupHdr").textContent = ""; setHTML("catchup", `<div class="mute">${esc(c ? c.why : "Replaying today from 9:15 with Groww history… (needs Groww connected)")}</div>`); return; }
+  const a = c.all_day, m = c.missed;
+  $("catchupHdr").textContent = `9:15 → ${c.until} · desk on since ${c.live_since || "—"}`;
+  const sum = (x) => `CALL ${x.call_bought} bought / ${x.call_sold} sold · PUT ${x.put_bought} bought / ${x.put_sold} sold · won ${x.wins} · lost ${x.losses} · net ≈ <b class="${x.net_inr > 0 ? "pos" : x.net_inr < 0 ? "neg" : ""}">${inr(x.net_inr, true)}</b>`;
+  const rows = c.trades.map((r) => `<tr${r.observed ? ' style="opacity:.6"' : ""}><td>${r.observed ? "👀 " : r.missed ? "<b>MISSED</b> " : ""}${r.buy_time}</td><td>${r.side === "CE" ? "CALL" : "PUT"}</td><td>${esc(r.contract)}</td><td>${r.qty}</td>
+      <td>₹${fmt(r.buy)}</td><td>${r.sell_time ? r.sell_time + " ₹" + fmt(r.sell) : "open ₹" + fmt(r.ltp)}</td><td>${opts(r)}</td><td>${nifty(r)}</td><td>${esc(r.reason || "open")}</td>
+      <td class="${r.pnl_inr > 0 ? "pos" : r.pnl_inr < 0 ? "neg" : ""}">${inr(r.pnl_inr, true)}</td></tr>`).join("");
+  const skipped = c.not_taken.map((x) => `<div class="line mute">${x.missed ? "MISSED · " : ""}${x.time} ${x.side === "CE" ? "CALL" : "PUT"}: ${esc(x.status)}: ${esc(x.why)}</div>`).join("");
+  setHTML("catchup",
+    `<div class="line">If the desk had run all day: ${sum(a)}</div>` +
+    `<div class="line">Of that, while the desk was off: ${sum(m)}</div>` +
+    (c.observed && (c.observed.call_bought + c.observed.put_bought) ? `<div class="line mute">👀 After the day's ₹ stop (not counted): ${sum(c.observed)}</div>` : "") +
+    (rows ? `<table style="margin-top:8px"><tr><th>Bought at</th><th>Side</th><th>Contract</th><th>Qty</th><th>Buy</th><th>Sold</th><th>Option pts</th><th>NIFTY moved</th><th>Reason</th><th>P&amp;L</th></tr>${rows}</table>`
+          : `<div class="mute" style="margin-top:6px">No setup passed all your rules since 9:15.</div>`) +
+    (skipped ? `<details style="margin-top:8px"><summary>Setups not traded (${c.not_taken.length})</summary>${skipped}</details>` : "") +
+    `<details style="margin-top:6px"><summary>How this is calculated</summary>${c.assumptions.map((x) => `<div class="line mute">• ${esc(x)}</div>`).join("")}</details>`);
+}
+
 function renderTrades() {
   const rows = S.summary.trade_rows;
-  $("tradesHdr").textContent = S.summary.open_pnl ? `open P&L ${inr(S.summary.open_pnl, true)}` : "";
+  const ob = S.summary.observed || {};
+  $("tradesHdr").textContent = [S.summary.open_pnl ? `open P&L ${inr(S.summary.open_pnl, true)}` : "",
+    ob.trades ? `after day stop (not counted): ${ob.trades} trades · won ${ob.wins} · lost ${ob.losses} · ${inr(ob.net, true)}` : ""].filter(Boolean).join(" · ");
   if (!rows.length) { setHTML("trades", `<div class="mute">No trades yet today. ${S.auto ? "Auto paper trading is ON: the desk takes and closes paper trades by itself." : "Trades you take (click “I took this trade”) appear here."}</div>`); return; }
-  setHTML("trades", `<table><tr><th>Time</th><th>Side</th><th>Contract</th><th>Qty</th><th>Bought</th><th>Sold / now</th><th>Points</th><th>P&amp;L</th><th>Result</th></tr>
+  setHTML("trades", `<table><tr><th>Time</th><th>Side</th><th>Contract</th><th>Qty</th><th>Bought</th><th>Sold / now</th><th>Option pts</th><th>NIFTY moved</th><th>P&amp;L</th><th>Result</th></tr>
     ${rows.map((r) => {
-      const res = r.status === "open" ? "open" : r.inr > 0 ? "✓ profit" : "✗ loss";
-      return `<tr><td>${r.in}${r.out ? "–" + r.out : ""}</td><td class="${r.side === "CE" ? "pos" : "neg"}">${r.side === "CE" ? "CALL" : "PUT"}</td><td>${esc(r.contract)}</td>
+      const res = (r.status === "open" ? "open" : r.inr > 0 ? "✓ profit" : "✗ loss") + (r.observed ? " · 👀 after day stop, not counted" : "");
+      return `<tr${r.observed ? ' style="opacity:.6"' : ""}><td>${r.in}${r.out ? "–" + r.out : ""}</td><td class="${r.side === "CE" ? "pos" : "neg"}">${r.side === "CE" ? "CALL" : "PUT"}</td><td>${esc(r.contract)}</td>
         <td>${r.qty}</td><td>₹${fmt(r.entry)}</td><td>₹${fmt(r.status === "open" ? r.ltp : r.exit)}</td>
-        <td class="${r.pts >= 0 ? "pos" : "neg"}">${r.pts >= 0 ? "+" : ""}${fmt(r.pts)}</td><td class="${r.inr >= 0 ? "pos" : "neg"}">${inr(r.inr, true)}</td>
+        <td>${opts(r)}</td><td>${nifty(r)}</td><td class="${r.inr >= 0 ? "pos" : "neg"}">${inr(r.inr, true)}</td>
         <td>${res}${r.reason ? " · " + esc(r.reason) : ""}</td></tr>`;
     }).join("")}</table>`);
 }
@@ -100,7 +152,7 @@ function renderPractice() {
 function renderDetails() {
   if (!$("detailsBox").open) return;
   const snap = S.snapshot || {};
-  setHTML("snap", Object.keys(snap).map((id) => {
+  setHTML("snap", Object.keys(snap).filter((id) => id !== "strength").map((id) => {
     const s = snap[id];
     return `<div style="margin-bottom:10px"><b class="${s.side === "CE" ? "pos" : "neg"}">${s.side === "CE" ? "CALL" : "PUT"} setup</b> <span class="mute">${s.passed} of ${s.total} met</span>
       ${s.conditions.map((c) => `<div class="chk ${c.pass ? "ok" : "no"}">${c.pass ? "✓" : "·"} ${esc(c.tf)} ${esc(c.a)} ${esc(c.op)} ${c.b == null ? "" : esc(c.b)}
@@ -132,7 +184,7 @@ async function refresh() {
   else if (S.auth.authorized && !S.status) { $("feed").textContent = "Groww live ✓" + (S.auto ? " · AUTO PAPER" : ""); $("feed").className = "pill ok"; }
   else { $("feed").textContent = "Groww not connected"; $("feed").className = "pill bad"; }
   $("authBtn").style.display = S.auth.authorized ? "none" : "";
-  renderPractice(); renderAction(); renderScore(); renderTrades(); renderDetails();
+  renderPractice(); renderAction(); renderStrength(); renderScore(); renderCatchup(); renderTrades(); renderDetails();
   return true;
 }
 

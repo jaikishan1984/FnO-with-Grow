@@ -5,6 +5,11 @@ Inputs are the parsed Groww option chain ({"spot", "rows": [{"strike", "CE": {..
 """
 from __future__ import annotations
 
+import time
+from datetime import datetime
+
+from .indicators import IST
+
 
 def summary(chain: dict) -> dict:
     rows = chain["rows"]
@@ -51,15 +56,35 @@ def checks(side: str, s: dict, cfg: dict) -> list[dict]:
         lower = "CE" if c < q else "PE"
         out.append({"rule": "R5 OI", "pass": lower == side,
                     "detail": f"Call OI {c/1e5:.1f}L vs Put OI {q/1e5:.1f}L: lower = {lower}"})
-    # R6 — CALL near support, PUT near resistance; mid-range = no trade
+    # R6 — CALL near support, PUT near resistance; mid-range = no trade.
+    # Breakout (user, 2026-12-08): CALL also allowed once price closes `breakout_points` above resistance
+    # (the max Call-OI wall); PUT once price closes `breakout_points` below support (the max Put-OI wall).
     sup, res, spot = s["support"], s["resistance"], s["spot"]
     near = cfg.get("near_points", 60)
-    if side == "CE":
-        ok = abs(spot - sup) <= near
-        out.append({"rule": "R6 S/R", "pass": ok, "detail": f"spot {spot:.0f} vs support {sup} ({spot - sup:+.0f} pts; near ≤ {near})"})
+    bo = cfg.get("breakout_points", 10)
+    room_need = cfg.get("room_points", 0)  # trend setups: need this much free space before the opposite OI wall
+    if room_need and side == "CE" and res - spot >= room_need:
+        out.append({"rule": "R6 S/R", "pass": True, "detail": f"room to resistance {res}: {res - spot:+.0f} pts (need ≥ {room_need})"})
+    elif room_need and side == "PE" and spot - sup >= room_need:
+        out.append({"rule": "R6 S/R", "pass": True, "detail": f"room to support {sup}: {spot - sup:+.0f} pts (need ≥ {room_need})"})
+    elif side == "CE":
+        if abs(spot - sup) <= near:
+            out.append({"rule": "R6 S/R", "pass": True, "detail": f"spot {spot:.0f} near support {sup} ({spot - sup:+.0f} pts; ≤ {near})"})
+        elif cfg.get("breakout", True) and spot >= res + bo:
+            out.append({"rule": "R6 S/R", "pass": True, "breakout": True,
+                        "detail": f"BREAKOUT: spot {spot:.0f} above resistance {res} ({spot - res:+.0f} pts; ≥ {bo})"})
+        else:
+            out.append({"rule": "R6 S/R", "pass": False,
+                        "detail": f"spot {spot:.0f}: {spot - sup:+.0f} from support {sup} (need ≤ {near}) and {spot - res:+.0f} from resistance {res} (breakout needs ≥ +{bo})"})
     else:
-        ok = abs(res - spot) <= near
-        out.append({"rule": "R6 S/R", "pass": ok, "detail": f"spot {spot:.0f} vs resistance {res} ({res - spot:+.0f} pts; near ≤ {near})"})
+        if abs(res - spot) <= near:
+            out.append({"rule": "R6 S/R", "pass": True, "detail": f"spot {spot:.0f} near resistance {res} ({res - spot:+.0f} pts; ≤ {near})"})
+        elif cfg.get("breakout", True) and spot <= sup - bo:
+            out.append({"rule": "R6 S/R", "pass": True, "breakout": True,
+                        "detail": f"BREAKDOWN: spot {spot:.0f} below support {sup} ({spot - sup:+.0f} pts; ≤ −{bo})"})
+        else:
+            out.append({"rule": "R6 S/R", "pass": False,
+                        "detail": f"spot {spot:.0f}: {res - spot:+.0f} from resistance {res} (need ≤ {near}) and {spot - sup:+.0f} from support {sup} (breakdown needs ≤ −{bo})"})
     return out
 
 
@@ -79,8 +104,66 @@ def iv_band(atm_iv: float | None, cfg: dict, expiry_day: bool) -> str:
     return band
 
 
+def move_needed(spot: float, k: float, side: str, iv_pct: float, yrs: float, gain: float) -> float | None:
+    """NIFTY points needed for this option to gain `gain` premium points (Black-Scholes, same IV and time)."""
+    from .groww_data import _bs
+    if not iv_pct or spot <= 0:
+        return None
+    iv, sg = iv_pct / 100, 1 if side == "CE" else -1
+    p0 = _bs(spot, k, yrs, iv, side)["price"]
+    if _bs(spot + sg * 300, k, yrs, iv, side)["price"] < p0 + gain:
+        return None
+    lo, hi = 0.0, 300.0
+    for _ in range(40):
+        m = (lo + hi) / 2
+        lo, hi = (lo, m) if _bs(spot + sg * m, k, yrs, iv, side)["price"] >= p0 + gain else (m, hi)
+    return round(hi, 1)
+
+
+def pick_itm_for_move(chain: dict, s: dict, side: str, cfg: dict, gain: float, max_premium: float | None) -> dict | None:
+    """Golden rule (user, 2026-12-08): buy IN THE MONEY, never OTM. Choose the nearest ITM strike whose +`gain`
+    premium points need at most `max_move_for_target` NIFTY points (50 or 100 or 150 in: whatever does it)."""
+    step = cfg.get("strike_step", 50)
+    sgn = 1 if side == "CE" else -1
+    spot, atm = s["spot"], s["atm"]
+    t = chain.get("asof") or time.time()
+    exp = chain.get("expiry") or s.get("expiry")
+    yrs = 1 / 365
+    if exp:
+        e = datetime.fromisoformat(str(exp)).replace(hour=15, minute=30, tzinfo=IST).timestamp()
+        yrs = max(e - t, 300) / (365 * 86400)
+    rows = {r["strike"]: r for r in chain["rows"]}
+    with_iv = [(r["strike"], r[side]["iv"]) for r in chain["rows"] if r[side].get("iv")]
+    first_itm = atm if sgn * (spot - atm) > 0 else atm - sgn * step  # ATM itself counts if already in the money
+    cands = []
+    for i in range(cfg.get("max_itm_strikes", 4)):
+        k = first_itm - sgn * step * i
+        leg = rows.get(k, {}).get(side) or {}
+        if not leg.get("ltp") or (max_premium and leg["ltp"] > max_premium):
+            continue
+        iv = leg.get("iv") or (min(with_iv, key=lambda x: abs(x[0] - k))[1] if with_iv else s.get("atm_iv"))
+        need = move_needed(spot, k, side, iv, yrs, gain)
+        delta = leg.get("delta")
+        if delta is None and iv:
+            from .groww_data import _bs
+            delta = _bs(spot, k, yrs, iv / 100, side)["delta"]
+        cands.append({"strike": k, **leg, "delta": delta, "move_needed": need, "itm_by": round(sgn * (spot - k))})
+    if not cands:
+        return None
+    lim = cfg.get("max_move_for_target", 28)
+    ok = [c for c in cands if c["move_needed"] is not None and c["move_needed"] <= lim]
+    best = ok[0] if ok else min(cands, key=lambda c: c["move_needed"] or 1e9)
+    best = dict(best, abs_delta=abs(best["delta"] or 0.5), abs_theta=abs(best.get("theta") or 0))
+    best["candidates"] = [{"strike": c["strike"], "ltp": c["ltp"], "delta": c["delta"], "theta": c.get("theta"),
+                           "oi": c.get("oi"), "move_needed": c["move_needed"], "itm_by": c["itm_by"]} for c in cands]
+    return best
+
+
 def pick_strike(chain: dict, s: dict, side: str, band: str, cfg: dict, max_premium: float | None) -> dict | None:
-    """R8: inside the IV band pick highest |delta|, lowest |theta|, lowest OI (rank sum). Never pick on cheapness."""
+    """R8: inside the IV band pick highest |delta|, lowest |theta|, lowest OI (rank sum). Never pick on cheapness.
+    strike_pick: move → pick_itm_for_move (ITM only, chosen by the NIFTY move needed for the premium target)."""
+    if cfg.get("strike_pick") == "move":
+        return pick_itm_for_move(chain, s, side, cfg, cfg.get("premium_target_points", 20), max_premium)
     step = cfg.get("strike_step", 50)
     n = cfg.get("band_strikes", 2)
     atm = s["atm"]
@@ -118,7 +201,29 @@ def trade_levels(side: str, spot: float, s: dict, opt: dict, ex: dict, swing_low
     opposite OI wall (R10 target at resistance). Premium points are estimated with the strike's delta."""
     delta = abs(opt["delta"]) or 0.5
     buf = ex.get("sl_buffer_points", 10)
-    if side == "CE":
+    if ex.get("mode") == "fixed":
+        # tested setups: exit on NIFTY reaching ±index_target_points / ∓index_sl_points (premium shown via delta)
+        sgn = 1 if side == "CE" else -1
+        tp_i, sl_i = ex.get("index_target_points", 20), ex.get("index_sl_points", 25)
+        entry = opt["ltp"]
+        tgt_pts, sl_pts = round(delta * tp_i, 1), round(delta * sl_i, 1)
+        on_prem = ex.get("target_on", "index") == "premium"
+        if on_prem:  # target = +N option points; index_target is only the estimated NIFTY move for it
+            tgt_pts = float(ex.get("premium_target_points", 20))
+            tp_i = opt.get("move_needed") or round(tgt_pts / delta)
+        return {"entry_premium": entry, "target_pts": tgt_pts, "sl_pts": sl_pts,
+                "target_premium": round(entry + tgt_pts, 2), "sl_premium": round(max(entry - sl_pts, 0.05), 2),
+                "index_sl": round(spot - sgn * sl_i, 2), "index_target": round(spot + sgn * tp_i, 2),
+                "target_capped_by_wall": False, "wall": None, "move_needed": opt.get("move_needed"), "itm_by": opt.get("itm_by"),
+                "exit_by": "premium target, NIFTY stop" if on_prem else "index", "target_on": "premium" if on_prem else "index",
+                "target_pct": round(100 * tgt_pts / entry, 1) if entry else None,
+                "sl_pct": round(100 * sl_pts / entry, 1) if entry else None}
+    if side == "CE" and spot > s["resistance"]:
+        # breakout: the broken resistance is the new support → stop 10 pts below it; no OI wall above to cap the target
+        index_sl, wall, index_room = s["resistance"] - buf, None, float("inf")
+    elif side == "PE" and spot < s["support"]:
+        index_sl, wall, index_room = s["support"] + buf, None, float("inf")
+    elif side == "CE":
         base = min(s["support"], swing_low) if s["support"] <= spot else swing_low
         index_sl = base - buf
         wall = s["resistance"]

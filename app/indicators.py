@@ -149,3 +149,141 @@ def opening_signal(c: list[dict], first_min: int = 15, second_min: int = 10,
 def body_engulfs(prev: dict, cur: dict) -> bool:
     """Current candle's BODY fully covers the previous candle's body."""
     return max(cur["o"], cur["c"]) >= max(prev["o"], prev["c"]) and min(cur["o"], cur["c"]) <= min(prev["o"], prev["c"])
+
+
+# ── strength-meter indicators ────────────────────────────────────────────────
+def macd_hist(vals: list[float], fast: int = 12, slow: int = 26, sig: int = 9) -> list[float | None]:
+    f, s = ema(vals, fast), ema(vals, slow)
+    line = [a - b if a is not None and b is not None else None for a, b in zip(f, s)]
+    start = next((i for i, v in enumerate(line) if v is not None), None)
+    out: list[float | None] = [None] * len(vals)
+    if start is None:
+        return out
+    sg = ema([v for v in line[start:]], sig)
+    for k, v in enumerate(sg):
+        if v is not None:
+            out[start + k] = line[start + k] - v
+    return out
+
+
+def adx(c: list[dict], n: int = 14) -> dict[str, list[float | None]]:
+    """Wilder's ADX with +DI / −DI."""
+    L = len(c)
+    out = {"adx": [None] * L, "pdi": [None] * L, "mdi": [None] * L}
+    if L <= 2 * n:
+        return out
+    tr, pdm, mdm = [0.0], [0.0], [0.0]
+    for i in range(1, L):
+        h, l, pc = c[i]["h"], c[i]["l"], c[i - 1]["c"]
+        up, dn = h - c[i - 1]["h"], c[i - 1]["l"] - l
+        tr.append(max(h - l, abs(h - pc), abs(l - pc)))
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        mdm.append(dn if dn > up and dn > 0 else 0.0)
+    atr_, p_, m_ = sum(tr[1:n + 1]), sum(pdm[1:n + 1]), sum(mdm[1:n + 1])
+    dxs = []
+    for i in range(n, L):
+        if i > n:
+            atr_, p_, m_ = atr_ - atr_ / n + tr[i], p_ - p_ / n + pdm[i], m_ - m_ / n + mdm[i]
+        pdi, mdi = (100 * p_ / atr_, 100 * m_ / atr_) if atr_ else (0.0, 0.0)
+        out["pdi"][i], out["mdi"][i] = pdi, mdi
+        dx = 100 * abs(pdi - mdi) / (pdi + mdi) if pdi + mdi else 0.0
+        dxs.append(dx)
+        if len(dxs) == n:
+            a = sum(dxs) / n
+            out["adx"][i] = a
+        elif len(dxs) > n:
+            a = (a * (n - 1) + dx) / n
+            out["adx"][i] = a
+    return out
+
+
+def cpr(c: list[dict]) -> dict[str, list[float | None]]:
+    """Central Pivot Range from the previous day's H/L/C: pivot, BC, TC (TC ≥ BC)."""
+    L = len(c)
+    out = {"cpr_tc": [None] * L, "cpr_bc": [None] * L, "pivot": [None] * L}
+    by_day: dict = {}
+    for i, b in enumerate(c):
+        by_day.setdefault(ist_date(b["t"]), []).append(i)
+    days = sorted(by_day)
+    for di in range(1, len(days)):
+        prev = by_day[days[di - 1]]
+        h, l, cl = max(c[k]["h"] for k in prev), min(c[k]["l"] for k in prev), c[prev[-1]]["c"]
+        p = (h + l + cl) / 3
+        bc = (h + l) / 2
+        tc = 2 * p - bc
+        for j in by_day[days[di]]:
+            out["pivot"][j], out["cpr_tc"][j], out["cpr_bc"][j] = p, max(tc, bc), min(tc, bc)
+    return out
+
+
+def vwap(c: list[dict]) -> list[float | None]:
+    """Intraday VWAP (resets each day) — needs volume, so it is computed on NIFTY futures candles."""
+    out: list[float | None] = [None] * len(c)
+    day, pv, vv = None, 0.0, 0.0
+    for i, b in enumerate(c):
+        d = ist_date(b["t"])
+        if d != day:
+            day, pv, vv = d, 0.0, 0.0
+        v = b.get("v") or 0
+        pv += (b["h"] + b["l"] + b["c"]) / 3 * v
+        vv += v
+        out[i] = pv / vv if vv else None
+    return out
+
+
+def vol_ratio(c: list[dict], n: int = 20) -> list[float | None]:
+    """This candle's volume ÷ average of the previous n candles."""
+    out: list[float | None] = [None] * len(c)
+    vols = [b.get("v") or 0 for b in c]
+    for i in range(n, len(c)):
+        avg = sum(vols[i - n:i]) / n
+        out[i] = vols[i] / avg if avg else None
+    return out
+
+
+def pullback(c: list[dict], ema9: list[float | None]) -> list[int | None]:
+    """Trend-pullback trigger: +1 when the previous candle dipped to EMA 9 (low ≤ EMA9 + 2) and this candle is green
+    and closes above the previous high; −1 for the mirror (previous high ≥ EMA9 − 2, red, close below previous low)."""
+    out: list[int | None] = [None] * len(c)
+    for i in range(1, len(c)):
+        e = ema9[i]
+        if e is None:
+            continue
+        b, p = c[i], c[i - 1]
+        if p["l"] <= e + 2 and b["c"] > b["o"] and b["c"] > p["h"]:
+            out[i] = 1
+        elif p["h"] >= e - 2 and b["c"] < b["o"] and b["c"] < p["l"]:
+            out[i] = -1
+        else:
+            out[i] = 0
+    return out
+
+
+def ext_atr(c: list[dict], ema20: list[float | None], atr14: list[float | None]) -> list[float | None]:
+    """How stretched price is from EMA 20, in ATRs (|close − EMA20| ÷ ATR14)."""
+    return [abs(b["c"] - e) / a if e is not None and a else None for b, e, a in zip(c, ema20, atr14)]
+
+
+def day_room(c: list[dict], days: int = 10, min_days: int = 5) -> dict[str, list[float | None]]:
+    """How far NIFTY can still go today if it makes its average daily range (user, 2026-12-08: "can it move 50 from here?").
+    adr = mean (high − low) of the previous `days` sessions; room_up = today's low so far + adr − close (CALL),
+    room_down = close − (today's high so far − adr) (PUT). Negative = today already beyond its usual range."""
+    n = len(c)
+    out = {k: [None] * n for k in ("adr", "room_up", "room_down")}
+    by_day: dict = {}
+    for i, b in enumerate(c):
+        by_day.setdefault(ist_date(b["t"]), []).append(i)
+    ds = sorted(by_day)
+    rng = {d: max(c[k]["h"] for k in by_day[d]) - min(c[k]["l"] for k in by_day[d]) for d in ds}
+    for di, d in enumerate(ds):
+        prev = ds[max(0, di - days):di]
+        if len(prev) < min_days:
+            continue
+        a = sum(rng[x] for x in prev) / len(prev)
+        hi, lo = -1e18, 1e18
+        for j in by_day[d]:
+            hi, lo = max(hi, c[j]["h"]), min(lo, c[j]["l"])
+            out["adr"][j] = round(a, 1)
+            out["room_up"][j] = round(lo + a - c[j]["c"], 1)
+            out["room_down"][j] = round(c[j]["c"] - (hi - a), 1)
+    return out

@@ -3,7 +3,11 @@
 
 candles:                 # NIFTY 50 index OHLC (index candles have no volume on Groww)
   tool: fetch_historical_candle_data
-  args: {company_name: "Nifty 50", segment: "INDEX", last_n_days: 7}   # interval_in_minutes added per timeframe
+  args: {company_name: "Nifty 50", segment: "INDEX", last_n_days: 18}  # interval added per timeframe; 18 days ≈ 12 sessions for the 10-day average range
+
+futures_candles:         # NIFTY near-month futures 5m OHLC + VOLUME (for VWAP and volume surge in the strength meter)
+  tool: fetch_historical_candle_data
+  args: {company_name: "Nifty futures", segment: "FNO", interval_in_minutes: 5, last_n_days: 7}
 
 oi_analysis:             # PCR, total Call/Put OI, ATM, per-strike OI (21 strikes), nearest expiry
   tool: get_open_interest_analysis
