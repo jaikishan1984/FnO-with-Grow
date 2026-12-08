@@ -1,6 +1,12 @@
 """Nifty Options Desk — localhost server (Groww-only data).
 
 Run:  ./run.sh   then open http://localhost:8000
+
+GROWW AUTH DISABLED (2026-12-08): connecting / logging in to Groww is switched off in this build (user request).
+The code is commented out, not removed. To re-enable, uncomment every block marked
+"GROWW AUTH DISABLED" in: app/main.py (auth routes, Groww tool routes, callback listener in lifespan,
+_live_ready message), static/index.html (Connect Groww button + help line), static/app.js (authBtn lines),
+then click Connect Groww: the OAuth flow writes client_id / client_secret / token into .secrets/ (gitignored).
 """
 from __future__ import annotations
 
@@ -49,7 +55,9 @@ def _day_qty() -> int:
 
 def _live_ready():
     if not oauth.access_token():
-        return False, "Groww not authorized: click Authorize with Groww"
+        # GROWW AUTH DISABLED (2026-12-08): re-enable -> restore the line below and delete the one after it
+        # return False, "Groww not authorized: click Authorize with Groww"
+        return False, "Groww connection is switched off in this build (no market data)"
     return True, ""
 
 
@@ -396,10 +404,11 @@ async def callback_listener() -> None:
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     task = asyncio.create_task(loop())
-    cb_task = asyncio.create_task(callback_listener())
+    # GROWW AUTH DISABLED (2026-12-08): uncomment the two cb_task lines to listen for Groww's login redirect again
+    # cb_task = asyncio.create_task(callback_listener())
     yield
     task.cancel()
-    cb_task.cancel()
+    # cb_task.cancel()
 
 
 app = FastAPI(title="Nifty Options Desk", lifespan=lifespan)
@@ -411,57 +420,59 @@ def index():
     return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-store"})
 
 
-# ── Groww authorization ──────────────────────────────────────────────────────
-@app.get("/auth/login")
-async def auth_login():
-    try:
-        return RedirectResponse(await oauth.authorize_url())
-    except Exception as e:  # noqa: BLE001
-        return HTMLResponse(f"<h3>Could not start Groww login</h3><pre>{e}</pre><a href='/'>back</a>", 502)
-
-
-@app.get("/auth/callback")
-async def auth_callback(request: Request):
-    q = request.query_params
-    if "error" in q:
-        return HTMLResponse(f"<h3>Groww login cancelled</h3><pre>{q.get('error')}: {q.get('error_description', '')}</pre><a href='/'>back</a>", 400)
-    try:
-        await oauth.handle_callback(q["code"], q["state"])
-        mcp.reset()
-        journal("groww_authorized")
-        S["wake"] = 0
-    except Exception as e:  # noqa: BLE001
-        return HTMLResponse(f"<h3>Groww login failed</h3><pre>{e}</pre><a href='/'>back</a>", 400)
-    return RedirectResponse("/")
-
-
-@app.post("/auth/logout")
-def auth_logout():
-    oauth.logout()
-    mcp.reset()
-    return {"ok": True}
-
-
-@app.get("/api/groww/tools")
-async def groww_tools():
-    try:
-        tools = await mcp.list_tools(refresh=True)
-    except MCPError as e:
-        raise HTTPException(401, str(e))
-    return {"server": mcp.server_info, "tools": [
-        {"name": t["name"], "description": t.get("description", ""), "input_schema": t.get("inputSchema")} for t in tools]}
-
-
-@app.post("/api/groww/call")
-async def groww_call(body: dict = Body(...)):
-    """Read-only passthrough for exploring Groww tools. Order-type tools are refused here."""
-    name = body.get("tool", "")
-    if any(w in name.lower() for w in ("order", "place", "modify", "cancel", "exit", "buy", "sell")):
-        raise HTTPException(403, "Order-type tools can only run through Approve on a signal.")
-    try:
-        return {"result": await mcp.call_tool(name, body.get("arguments", {}))}
-    except MCPError as e:
-        raise HTTPException(400, str(e))
+# GROWW AUTH DISABLED (2026-12-08): Groww login routes and Groww tool passthrough are commented out.
+# To re-enable: uncomment everything down to the dry run section.
+# # ── Groww authorization ──────────────────────────────────────────────────────
+# @app.get("/auth/login")
+# async def auth_login():
+#     try:
+#         return RedirectResponse(await oauth.authorize_url())
+#     except Exception as e:  # noqa: BLE001
+#         return HTMLResponse(f"<h3>Could not start Groww login</h3><pre>{e}</pre><a href='/'>back</a>", 502)
+#
+#
+# @app.get("/auth/callback")
+# async def auth_callback(request: Request):
+#     q = request.query_params
+#     if "error" in q:
+#         return HTMLResponse(f"<h3>Groww login cancelled</h3><pre>{q.get('error')}: {q.get('error_description', '')}</pre><a href='/'>back</a>", 400)
+#     try:
+#         await oauth.handle_callback(q["code"], q["state"])
+#         mcp.reset()
+#         journal("groww_authorized")
+#         S["wake"] = 0
+#     except Exception as e:  # noqa: BLE001
+#         return HTMLResponse(f"<h3>Groww login failed</h3><pre>{e}</pre><a href='/'>back</a>", 400)
+#     return RedirectResponse("/")
+#
+#
+# @app.post("/auth/logout")
+# def auth_logout():
+#     oauth.logout()
+#     mcp.reset()
+#     return {"ok": True}
+#
+#
+# @app.get("/api/groww/tools")
+# async def groww_tools():
+#     try:
+#         tools = await mcp.list_tools(refresh=True)
+#     except MCPError as e:
+#         raise HTTPException(401, str(e))
+#     return {"server": mcp.server_info, "tools": [
+#         {"name": t["name"], "description": t.get("description", ""), "input_schema": t.get("inputSchema")} for t in tools]}
+#
+#
+# @app.post("/api/groww/call")
+# async def groww_call(body: dict = Body(...)):
+#     """Read-only passthrough for exploring Groww tools. Order-type tools are refused here."""
+#     name = body.get("tool", "")
+#     if any(w in name.lower() for w in ("order", "place", "modify", "cancel", "exit", "buy", "sell")):
+#         raise HTTPException(403, "Order-type tools can only run through Approve on a signal.")
+#     try:
+#         return {"result": await mcp.call_tool(name, body.get("arguments", {}))}
+#     except MCPError as e:
+#         raise HTTPException(400, str(e))
 
 
 # ── dry run ──────────────────────────────────────────────────────────────────

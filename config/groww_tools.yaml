@@ -31,3 +31,13 @@ positions:
 place_order:
   tool: ""
   args: {}
+
+# GROWW AUTH DISABLED (2026-12-08): Groww login is switched off in this build. These keys are kept, values blank,
+# so the repo holds no credentials. The desk never reads secrets from here: when Groww login is re-enabled
+# (see app/main.py header), the OAuth flow fetches client_id / client_secret / bearer token itself and stores them
+# only in .secrets/ (gitignored). Never paste real values into this file.
+auth:
+  mcp_url: "https://mcp.groww.in/mcp/"
+  client_id: ""          # stored in .secrets/groww_client.json after login
+  client_secret: ""      # stored in .secrets/groww_client.json after login
+  bearer_token: ""       # stored in .secrets/groww_token.json after login (expires daily at 6 AM)

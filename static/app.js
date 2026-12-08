@@ -228,8 +228,9 @@ async function refresh() {
   if (S.day) { $("date").textContent = S.day.label; $("expiry").style.display = S.day.expiry_day ? "" : "none"; }
   if (S.dry_run) { $("feed").textContent = "PRACTICE (scripted data)" + (S.auto ? " · AUTO" : ""); $("feed").className = "pill practice"; }
   else if (S.auth.authorized && !S.status) { $("feed").textContent = "Groww live ✓" + (S.auto ? " · AUTO PAPER" : ""); $("feed").className = "pill ok"; }
-  else { $("feed").textContent = "Groww not connected"; $("feed").className = "pill bad"; }
-  $("authBtn").style.display = S.auth.authorized ? "none" : "";
+  else { $("feed").textContent = "Groww off (disabled in this build)"; $("feed").className = "pill bad"; }
+  // GROWW AUTH DISABLED (2026-12-08): uncomment with the Connect Groww button in index.html
+  // $("authBtn").style.display = S.auth.authorized ? "none" : "";
   const killed = !!(S.guardrails && S.guardrails.kill_switch && !S.dry_run);
   $("killBtn").textContent = killed ? "▶ Start trading again" : "■ Stop trading today";
   $("killBtn").className = killed ? "resume" : "danger";
@@ -250,7 +251,8 @@ async function startPractice(scenario) {
   tickAll();
 }
 async function stopPractice() { await post("/api/dryrun/stop"); tickAll(); }
-$("authBtn").onclick = () => { location.href = "/auth/login"; };
+// GROWW AUTH DISABLED (2026-12-08): uncomment with the Connect Groww button in index.html
+// $("authBtn").onclick = () => { location.href = "/auth/login"; };
 $("killBtn").onclick = async () => {
   const on = !(S && S.guardrails && S.guardrails.kill_switch);
   if (on && !confirm("Stop all new trades for today? Open trades are still managed. You can start again with the same button.")) return;
