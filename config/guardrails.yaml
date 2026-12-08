@@ -16,7 +16,7 @@ auto_trade: true             # paper only: the desk takes and closes trades by i
 
 capital_inr: 20000           # ← YOUR CAPITAL. Change to 15000 etc. Lots are reduced if premium × qty exceeds it
 lot_size: 65                 # NIFTY lot size: VERIFY with NSE, it changes periodically
-default_lots: 2              # 2 lots per your instruction (R19 allows max 2)
+default_lots: 1              # user, 2026-12-08 12:45: trade ONE lot (65 qty) so the ±₹2,500 day rule holds (R19 allows max 2)
 max_lots_per_trade: 2        # R19 maximum 2 lots
 max_open_positions: 1
 max_trades_per_day: 2        # R1 maximum 1–2 trades a day

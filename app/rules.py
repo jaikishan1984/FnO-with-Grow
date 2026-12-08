@@ -157,16 +157,21 @@ class Engine:
             cache[key] = {"side": side, "ce": ce, "pe": pe, "total": sc["core_total"], "at": f"{h}:{m:02d}"}
         return cache[key]
 
-    def evaluate_at(self, series: dict[str, Series], entry_idx: int) -> list[dict]:
+    def evaluate_at(self, series: dict[str, Series], entry_idx: int, observe: bool = False) -> list[dict]:
+        """observe=True (live desk + replay): also evaluate after no_entry_after until session.observe_until; those hits
+        carry late=True and are only paper-tracked, never counted (user, 2026-12-08: keep watching to 15:20).
+        The backtest leaves observe off, so its numbers are the 9:35–12:15 rules only."""
         cfg = self.cfg
         etf = cfg["entry_timeframe"]
         bar = series[etf].c[entry_idx]
         t_end = bar["t"] + TF_SECONDS[etf]
         close_time = datetime.fromtimestamp(t_end, IST)
         sess = cfg.get("session", {})
-        if (close_time.hour, close_time.minute) < _hhmm(sess.get("no_entry_before", "09:15")):
+        hm = (close_time.hour, close_time.minute)
+        if hm < _hhmm(sess.get("no_entry_before", "09:15")):
             return []
-        if (close_time.hour, close_time.minute) > _hhmm(sess.get("no_entry_after", "15:00")):
+        late = hm > _hhmm(sess.get("no_entry_after", "15:00"))
+        if late and not (observe and hm <= _hhmm(sess.get("observe_until", "15:00"))):
             return []
         hits = []
         bias = self.day_bias(series, entry_idx)
@@ -219,6 +224,9 @@ class Engine:
                              "strength": sc,
                              "conditions": [{"tf": "5m", "a": x["name"], "op": "votes", "b": side, "a_val": x["detail"],
                                              "b_val": None, "pass": x["vote"] == side} for x in sc["items"]]})
+        if late:
+            for h in hits:
+                h["late"] = True
         return hits
 
     @staticmethod
@@ -237,7 +245,7 @@ class Engine:
         idx = self._index_at(candles[etf], etf, int(now))
         if idx is None:
             return None, [], {}
-        hits = self.evaluate_at(series, idx)
+        hits = self.evaluate_at(series, idx, observe=True)
         # condition snapshot for every setup (for the "how close are we" panel)
         snap = {}
         for setup in self.cfg.get("setups", []):

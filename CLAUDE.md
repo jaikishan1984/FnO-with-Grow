@@ -23,6 +23,7 @@ so the MCP client (`app/mcp_client.py`) and local server (`local_mcp/desk_server
 - `app/catchup.py`: replays today from 9:15 (Groww index candles + each option contract's own 5m candles, segment FNO,
   exact contract id) as if the desk ran all day; trades before `data/live_since.json` are flagged MISSED. Groww has no
   OI/PCR/IV history, so chain rules use the latest snapshot (stated in the UI).
+- `app/charges.py` + `config/charges.yaml`: per-trade charge split (brokerage, STT, NSE, SEBI, IPFT, stamp, GST), estimates
 - `app/main.py`: API + background loop (1s dry run, 10s market open, 30s otherwise); /api/dryrun/*
 - `static/`: dashboard (TradingView Lightweight Charts v4 from unpkg)
 - `config/rules.yaml` (rules, editable via the nifty-rules skill), `config/guardrails.yaml` (user-owned),

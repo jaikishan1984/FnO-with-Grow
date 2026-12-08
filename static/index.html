@@ -6,10 +6,13 @@
 <title>Nifty Options Desk</title>
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
-  :root { --bg:#0e1116; --panel:#161b22; --line:#262d36; --text:#e3e8ef; --mute:#8b95a3;
-          --up:#26a69a; --down:#ef5350; --warn:#e0a030; --accent:#5b9dff; --purple:#7a4cc2; }
+  /* Apple-style dark: system font, system colours, soft rounded surfaces */
+  :root { --bg:#000; --panel:#1c1c1e; --panel2:#2c2c2e; --line:rgba(84,84,88,.45); --text:#f5f5f7; --mute:#98989f;
+          --up:#30d158; --down:#ff453a; --warn:#ff9f0a; --accent:#0a84ff; --purple:#bf5af2; }
   * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  body { margin:0; font:15px/1.47 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", sans-serif;
+         background:var(--bg); color:var(--text); -webkit-font-smoothing:antialiased; letter-spacing:-.01em; }
+  h1, h2, .price, .stat b { font-family:-apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif; letter-spacing:-.02em; }
   .wrap { max-width:1280px; margin:0 auto; padding:14px; display:flex; flex-direction:column; gap:14px; }
   header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
   header h1 { font-size:18px; margin:0; }
@@ -19,17 +22,27 @@
   .pill.ok { color:var(--up); border-color:#1d4d47; } .pill.bad { color:var(--down); border-color:#5a2726; }
   .pill.practice { color:#fff; background:var(--purple); border-color:var(--purple); font-weight:600; }
   .spacer { flex:1; }
-  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 14px; cursor:pointer; font:inherit; font-size:14px; }
+  .date { font-size:15px; font-weight:600; padding:4px 12px; border-radius:999px; background:var(--panel2); }
+  .expiry { display:flex; align-items:center; gap:18px; border-radius:18px; padding:16px 22px;
+            background:linear-gradient(90deg, rgba(255,159,10,.22), rgba(255,69,58,.14)); border:1.5px solid rgba(255,159,10,.6); }
+  .expiry b { font-size:28px; font-weight:800; letter-spacing:.02em; color:var(--warn); white-space:nowrap; }
+  .expiry span { font-size:15px; color:#ffd8a8; }
+  .watchbox { border-radius:20px; padding:18px 22px; background:var(--panel); border:1.5px dashed rgba(10,132,255,.45); }
+  .watchbox h2 { margin:0 0 8px; font-size:19px; color:#64aaff; }
+  .watchbox .line { font-size:15px; margin:4px 0; }
+  button { background:var(--panel2); color:var(--text); border:1px solid transparent; border-radius:999px; padding:8px 16px; cursor:pointer; font:inherit; font-size:14px; }
   button:hover { border-color:var(--accent); }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
   button.practice { border-color:var(--purple); color:#c9b2ff; }
   button.go { background:var(--up); border-color:var(--up); color:#fff; font-weight:700; font-size:16px; padding:12px 18px; }
-  button.danger { border-color:#7a2f2e; color:var(--down); }
+  button.danger { background:rgba(255,69,58,.15); color:var(--down); font-weight:600; }
+  button.resume { background:var(--up); color:#000; font-weight:700; }
+  .killed { display:inline-flex; align-items:center; gap:6px; color:var(--down); font-weight:600; font-size:13px; }
   .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; } .bar i { display:block; height:100%; background:var(--purple); }
   .practicebar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:#1f1830; border:1px solid #4b3477; border-radius:10px; padding:10px 14px; }
   .practicebar .bar { flex:1; min-width:160px; }
   /* action card */
-  .action { border-radius:14px; padding:18px 20px; border:2px solid var(--line); background:var(--panel); }
+  .action { border-radius:20px; padding:20px 22px; border:1.5px solid var(--line); background:var(--panel); }
   .action h2 { margin:0 0 8px; font-size:22px; }
   .action .line { font-size:16px; margin:4px 0; }
   .action .warn { color:var(--warn); font-size:14px; margin-top:6px; }
@@ -50,19 +63,66 @@
   .plan { margin-top:8px; font-size:14px; }
   /* scorecard */
   .score { display:grid; grid-template-columns: repeat(8, 1fr); gap:10px; }
-  .tile { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .tile { background:var(--panel); border:none; border-radius:14px; padding:12px 14px; }
   .tile small { color:var(--mute); font-size:12px; display:block; }
   .tile b { font-size:22px; font-variant-numeric:tabular-nums; }
   .pos { color:var(--up); } .neg { color:var(--down); }
-  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
-  .card h3 { margin:0 0 10px; font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); display:flex; justify-content:space-between; }
+  .card { background:var(--panel); border:none; border-radius:18px; padding:16px 18px; }
+  .card h3 { margin:0 0 12px; font-size:13px; font-weight:600; letter-spacing:0; color:var(--mute); display:flex; justify-content:space-between; }
+  /* ── the day: one timeline of every trade ── */
+  .day h2 { margin:0; font-size:22px; font-weight:700; }
+  .day .sub { color:var(--mute); font-size:13px; margin:2px 0 14px; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-bottom:14px; }
+  .stat { background:var(--panel2); border-radius:14px; padding:12px 14px; }
+  .stat small { display:flex; align-items:center; gap:6px; color:var(--mute); font-size:12px; font-weight:500; }
+  .stat b { display:block; font-size:24px; font-weight:700; margin:2px 0; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--mute); font-size:12px; }
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .k-all { background:var(--text); } .k-taken { background:var(--accent); } .k-missed { background:var(--warn); } .k-watched { background:var(--purple); }
+  table.tl { font-size:14px; }
+  table.tl th { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--mute); padding:8px 10px; border-bottom:1px solid var(--line); }
+  table.tl td { padding:11px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  table.tl tr:last-child td { border-bottom:none; }
+  table.tl td b, table.tl td .neg2 { white-space:nowrap; }
+  table.tl td:nth-child(-n+4), table.tl th:nth-child(-n+4) { text-align:left; }
+  table.tl tr.missed td:first-child { box-shadow:inset 3px 0 0 var(--warn); }
+  table.tl tr.watched td:first-child { box-shadow:inset 3px 0 0 var(--purple); }
+  table.tl tr.taken td:first-child { box-shadow:inset 3px 0 0 var(--accent); }
+  table.tl tr.watched td { color:#c7c7cc; }
+  table.tl tr.live td { background:rgba(10,132,255,.08); }
+  .badge { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; padding:3px 9px; border-radius:999px; white-space:nowrap; }
+  .b-taken { background:rgba(10,132,255,.18); color:#64aaff; } .b-missed { background:rgba(255,159,10,.16); color:#ffb340; }
+  .b-watched { background:rgba(191,90,242,.18); color:#d38cff; }
+  .side { font-weight:700; font-size:12px; padding:2px 8px; border-radius:6px; }
+  .s-CE { background:rgba(48,209,88,.16); color:var(--up); } .s-PE { background:rgba(255,69,58,.16); color:var(--down); }
+  .eye { display:inline-flex; align-items:center; gap:6px; color:#64aaff; font-weight:700; font-size:12px; }
+  .eye i { font-style:normal; font-size:15px; animation:pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.35; transform:scale(1.15); } }
+  .res { font-size:12px; font-weight:600; } .res.ok { color:var(--up); } .res.no { color:var(--down); }
+  .faint { color:var(--mute); font-size:12px; }
+  .legend { display:flex; gap:16px; flex-wrap:wrap; color:var(--mute); font-size:12px; margin-top:12px; }
+  .legend span { display:inline-flex; align-items:center; gap:6px; }
+  .gl { display:grid; grid-template-columns:110px 1fr auto; gap:4px 14px; align-items:baseline; padding:9px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  .gl:last-child { border-bottom:none; }
+  .gl .t { font-variant-numeric:tabular-nums; color:var(--mute); }
+  .gl .open { color:var(--warn); font-weight:600; }
+  .healthy { display:flex; align-items:center; gap:8px; color:var(--up); font-size:14px; font-weight:500; }
+  .empty { text-align:center; color:var(--mute); padding:28px 0; }
+  .money { display:flex; gap:14px; margin-top:10px; padding-top:9px; border-top:1px solid var(--line); font-size:13px; font-variant-numeric:tabular-nums; }
+  .money small { display:block; color:var(--mute); font-size:11px; }
+  .neg2 { color:#ff9f95; }
+  details.chg { margin-top:14px; background:var(--panel2); border-radius:14px; padding:10px 14px; }
+  details.chg summary { cursor:pointer; font-weight:600; font-size:14px; }
+  details.chg table.tl td:nth-child(n+2), details.chg table.tl th:nth-child(n+2) { text-align:right; }
+  details.chg tr.sum td { border-top:1px solid var(--line); }
+  @media (max-width: 900px) { .stats { grid-template-columns:repeat(2,1fr); } }
   table { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
   td, th { padding:6px 8px; text-align:right; border-bottom:1px solid var(--line); }
   th { color:var(--mute); font-weight:500; font-size:12px; }
   td:nth-child(-n+3), th:nth-child(-n+3) { text-align:left; }
   .charts { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
   .chart { height:340px; }
-  details.box { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  details.box { background:var(--panel); border:none; border-radius:18px; padding:12px 18px; }
   details.box > summary { cursor:pointer; font-weight:600; }
   .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap:14px; margin-top:12px; }
   .small table { font-size:12px; } .small td, .small th { padding:3px 5px; }
@@ -82,28 +142,32 @@
   <header>
     <h1>Nifty Options Desk</h1>
     <span class="price" id="price">—</span>
+    <span class="date" id="date"></span>
     <span class="mute" id="clock"></span>
     <span class="pill" id="feed">—</span>
     <span class="spacer"></span>
-    <button class="practice" onclick="startPractice('bull')">▶ Practice CALL day</button>
-    <button class="practice" onclick="startPractice('bear')">▶ Practice PUT day</button>
     <button id="authBtn" class="primary">Connect Groww</button>
-    <button class="danger" id="killBtn" title="Stop all new trades today">Stop trading today</button>
+    <button class="danger" id="killBtn" title="Stop all new trades today">■ Stop trading today</button>
   </header>
 
+  <div id="expiry" class="expiry" style="display:none"><b>EXPIRY DAY</b>
+    <span>NIFTY weekly options expire today. Be extra careful taking a trade: the market can be very volatile, and in-the-money
+    options move almost point-for-point with NIFTY, so a stop can cost more than planned.</span></div>
   <div id="practicebar"></div>
   <div id="action" class="action">Loading…</div>
+  <div id="watchbox" class="watchbox" style="display:none"></div>
 
   <div class="score" id="score"></div>
 
-  <div class="card" id="catchupCard" style="display:none"><h3><span>Since 9:15: what your rules did (incl. while the desk was off)</span><span id="catchupHdr" class="mute"></span></h3><div id="catchup" class="mute"></div></div>
-
-  <div class="card"><h3><span>Today's trades</span><span id="tradesHdr"></span></h3><div id="trades" class="mute">No trades yet.</div></div>
+  <div class="card day"><h2>Today, 9:15 – 15:20</h2><div class="sub" id="daySub">Every trade your rules produced, whether the desk was on or not.</div>
+    <div id="day" class="mute">Loading…</div></div>
 
   <div class="charts">
     <div class="card"><h3><span>NIFTY 50 · 5 min (entry chart)</span><span class="mute">EMA 9 blue · 15 purple · 20 orange</span></h3><div class="chart" id="c5"></div></div>
     <div class="card"><h3><span>NIFTY 50 · 15 min (context chart)</span><span id="src15" class="mute"></span></h3><div class="chart" id="c15"></div></div>
   </div>
+
+  <div class="card"><h3><span>Groww data health today</span><span id="glitchHdr" class="mute"></span></h3><div id="glitches"></div></div>
 
   <details class="box"><summary>How to use this</summary>
     <ol class="help">
@@ -131,6 +195,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261208h"></script>
+<script src="/static/app.js?v=20261208p"></script>
 </body>
 </html>

@@ -1,0 +1,10 @@
+# Charges for one NIFTY OPTION BUY trade (buy + sell), used to show "money in", charges and net P&L.
+# ESTIMATES (2026-12-08): standard NSE option rates as of the last revision the desk knows of. Groww's F&O
+# rate tab sits behind a SEBI risk notice, so these were not read from groww.in: CHECK ONE CONTRACT NOTE and edit here.
+brokerage_per_order_inr: 20      # Groww F&O: flat ₹20 per executed order (buy and sell = ₹40)
+stt_sell_pct: 0.1                # Securities Transaction Tax: 0.1% of the SELL premium value
+exchange_txn_pct: 0.03503        # NSE options transaction charge: % of premium value, buy + sell
+sebi_fee_pct: 0.0001             # SEBI turnover fee (₹10 per crore), buy + sell
+ipft_pct: 0.0005                 # NSE Investor Protection Fund Trust (₹50 per crore of option premium), buy + sell
+stamp_duty_buy_pct: 0.003        # Stamp duty: 0.003% of the BUY value
+gst_pct: 18                      # GST on brokerage + exchange + SEBI + IPFT

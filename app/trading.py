@@ -54,7 +54,7 @@ class Desk:
         if self.journal_on:
             journal(event, **kw)
 
-    def restore_today(self, now: float) -> "Desk":
+    def restore_today(self, now: float, qty: int | None = None) -> "Desk":
         """After a restart, reload today's signals and paper trades from the journal (open trades keep being managed,
         and the day's ₹ profit/loss stop still counts them)."""
         if not JOURNAL.exists():
@@ -83,6 +83,10 @@ class Desk:
         self.positions = sorted(pos.values(), key=lambda p: -p.get("opened", 0))
         for p in self.positions:
             p.setdefault("auto", p.get("kind") == "paper")  # paper trades are only auto-taken today
+            if qty and p.get("kind") == "paper" and p.get("qty") != qty:
+                # user, 2026-12-08: show the whole day at the CURRENT lot size (1 lot = 65) so the ₹ day rule reads right
+                p["lots"], p["qty"] = max(1, qty // max(1, p["qty"] // max(1, p.get("lots", 1)))), qty
+                p["pnl_inr"] = round((p.get("pnl_pts") or 0) * qty, 0)
             p.setdefault("pnl_pts", 0.0); p.setdefault("pnl_inr", 0.0); p.setdefault("ltp", p["entry_premium"])
         return self
 
@@ -159,7 +163,10 @@ class Desk:
         sig["warnings"] = warns
         if lots == 0:
             blocks.append(sig["capital_note"])
-        day_only = blocks and all("daily loss limit" in x or "daily profit target" in x for x in blocks)
+        if hit.get("late"):  # never a counted trade; paper auto mode still tracks it as observed
+            blocks = blocks + ["after the 12:15 entry window"]
+        day_only = blocks and all("daily loss limit" in x or "daily profit target" in x or "kill switch" in x
+                                  or "entry window" in x for x in blocks)
         if day_only and guard.get("mode") == "paper" and guard.get("auto_trade") and guard.get("observe_after_stop", True):
             sig["after_day_stop"] = blocks  # stays pending: auto paper tracks it as OBSERVED (not counted)
         elif blocks:

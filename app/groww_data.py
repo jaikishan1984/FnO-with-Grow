@@ -250,14 +250,14 @@ class GrowwMock:
         mins: list[tuple[int, float]] = []
         price = self.base - sign * 120
         days, d = [], self.day - timedelta(days=1)
-        while len(days) < 4:
+        while len(days) < 11:  # ≥ 10 sessions so the 10-day average range (move room rule) works
             if d.weekday() < 5:
                 days.append(d)
             d -= timedelta(days=1)
         for d in reversed(days):
             t0 = datetime(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp()
             for m in range(375):
-                price += rnd.gauss(sign * 0.08, 2.2)
+                price += rnd.gauss(sign * 0.08, 7.0)  # ≈ 200–250 pt daily range, so a trend day has room
                 mins.append((int(t0 + m * 60), price))
         t0 = datetime(self.day.year, self.day.month, self.day.day, 9, 15, tzinfo=IST).timestamp()
         legs = [(25, +45), (rnd.randint(20, 35), -rnd.randint(25, 40)), (20, +rnd.randint(45, 65)),
