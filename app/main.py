@@ -572,6 +572,17 @@ def day_summary(t: float) -> dict:
     }
 
 
+def _with_day_counts(sm: dict, tl: dict) -> dict:
+    """CALL / PUT signals = every trade in the day table (taken + missed while the desk was off + watched),
+    so the tiles match the table (user, 2026-12-08). Live-only counts stay as live_call_signals / live_put_signals."""
+    rows = tl.get("rows", [])
+    sm["live_call_signals"], sm["live_put_signals"] = sm["call_signals"], sm["put_signals"]
+    sm["call_signals"] = sum(r["side"] == "CE" for r in rows)
+    sm["put_signals"] = sum(r["side"] == "PE" for r in rows)
+    sm["missed_trades"] = sum(r["kind"] == "missed" for r in rows)
+    return sm
+
+
 def day_timeline(t: float) -> dict:
     """ONE list of every trade the rules produced today, 9:15–15:20 (user, 2026-12-08):
     missed = replay while the desk was off · taken = counted paper/live trades · watched = after the day's ₹ stop."""
@@ -912,7 +923,7 @@ def api_state():
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": day_summary(t), "timeline": day_timeline(t), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }
