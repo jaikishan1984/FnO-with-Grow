@@ -311,15 +311,16 @@ function renderPulse() {
   if (!P) return;
   $("pulse").className = "pulse p-" + P.tone;
   const sg = (x) => x == null ? `<span class="faint">—</span>` : `<b class="${x > 0 ? "pos" : x < 0 ? "neg" : ""}">${x > 0 ? "+" : ""}${x}</b>`;
-  const st = (x) => x == null ? "" : ` <span class="faint">${Math.round(x * 100)}%</span>`;
-  const rows = P.windows.map((w) => w.ready
-    ? `<tr><td>${w.mins} min</td><td>${sg(w.spot)}</td><td>${sg(w.ce)}${st(w.ce_steady)}</td><td>${sg(w.pe)}${st(w.pe_steady)}</td></tr>`
-    : `<tr><td>${w.mins} min</td><td colspan="3" class="faint">collecting…</td></tr>`).join("");
+  const cls = { ce: "c-ce", pe: "c-pe", stuck: "c-stuck", mixed: "c-mixed" };
+  const cells = P.windows.map((w) => w.ready && w.side
+    ? `<div class="pcell ${cls[w.side]}"><h5>${w.mins} min</h5><div class="pside">${esc(w.name)}</div>
+        <div>CALL ${sg(w.ce)} · PUT ${sg(w.pe)}</div><div class="faint">NIFTY ${sg(w.spot)} · since ${esc(w.since)}</div></div>`
+    : `<div class="pcell c-wait"><h5>${w.mins} min</h5><div class="pside">⏳</div><div class="faint">collecting…</div></div>`).join("");
   const side = (name, cls, xs) => `<div class="side"><table><tr><th class="${cls}">${name}</th><th>₹</th><th>1m</th><th>5m</th></tr>${(xs || []).map((x) =>
     `<tr><td>${x.strike}</td><td>${fmt(x.ltp)}</td><td>${sg(x.m1)}</td><td>${sg(x.m5)}</td></tr>`).join("")}</table></div>`;
   setHTML("pulse", `<div class="ph"><span><i class="live"></i>Premium pulse · live price action</span><span>NIFTY ${fmt(P.spot)} · ${esc(P.at)}</span></div>
     <div class="pv2">${esc(P.verdict)}</div>
-    <table><tr><th>Last</th><th>NIFTY</th><th>ITM CALL</th><th>ITM PUT</th></tr>${rows}</table>
+    <div class="pcells">${cells}</div>
     <div class="sides">${side("CALL", "pos", P.strikes && P.strikes.ce)}${side("PUT", "neg", P.strikes && P.strikes.pe)}</div>
-    <div class="foot">Updates every 2 s, 9:15–15:30 · info only: not backtested yet (saved daily to test later)</div>`);
+    <div class="foot">Prices every 2 s, 9:15–15:30. A timeframe changes its verdict only after the new reading holds (1 min: 10 s, 5 min: 20 s, 15 min: 40 s). ALL GREEN / ALL RED only when all three agree. Info only: not backtested yet.</div>`);
 }

@@ -176,6 +176,14 @@
   .pulse .sides{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
   .pulse .side{background:rgba(0,0,0,.25);border-radius:14px;padding:8px 10px;font-size:13px}
   .pulse .side h4{margin:0 0 4px;font-size:11px;letter-spacing:.05em;text-transform:uppercase}
+  .pulse .pcells{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:6px 0 4px}
+  .pulse .pcell{border-radius:14px;padding:8px 10px;font-size:12px;line-height:1.45;background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.1)}
+  .pulse .pcell h5{margin:0;font-size:11px;color:#aeaeb2;text-transform:uppercase;letter-spacing:.05em}
+  .pulse .pside{font-size:16px;font-weight:800;color:#fff;margin:2px 0}
+  .pulse .c-ce{border-color:#30d158;background:rgba(48,209,88,.16)}.pulse .c-ce .pside{color:#30d158}
+  .pulse .c-pe{border-color:#ff453a;background:rgba(255,69,58,.16)}.pulse .c-pe .pside{color:#ff453a}
+  .pulse .c-stuck{border-color:#ff9f0a}.pulse .c-stuck .pside{color:#ff9f0a}
+  .pulse .c-mixed .pside{color:#c7c7cc}
   .pulse .side table{font-size:12px}.pulse .side td,.pulse .side th{padding:2px 3px}.pulse .side{padding:6px 6px}
   .pulse .pos{color:#30d158}.pulse .neg{color:#ff453a}.pulse .foot{font-size:11px;color:#8e8e93;margin-top:8px}
 </style>
@@ -240,6 +248,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261209k"></script>
+<script src="/static/app.js?v=20261209l"></script>
 </body>
 </html>

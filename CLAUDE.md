@@ -84,5 +84,6 @@ Top tiles (user, 2026-12-09: short page, small rounded tiles, 2 per row): 9:15�
 10:30–11:30 … 13:30–14:30 (`hours` in /api/state: TRENDY GREEN/RED ≥ 35% net/range, NEUTRAL 20–35%, CHOPPY < 20%, 15-min
 confirmation, trades taken in that hour), plus the premium pulse. No hourly tiles after 14:30.
 Premium pulse box (user, 2026-12-09): its own highlighted full-width box above the tiles (green/red/orange glow by side),
-sampled every 2 s by `price_loop` (separate from the slow candle/chain loop), 9:15–15:30. Verdict leads with the last 5 min
-(steadiness on 30-s steps) and says whether the last 15 min agree; per-strike 1m/5m changes.
+sampled every 2 s by `price_loop` (separate from the slow candle/chain loop), 9:15–15:30. Three separate cells: 1 / 5 / 15 min,
+each CALL side / PUT side / Stuck / Mixed (`pulse.WIN` thresholds; a change must hold 10/20/40 s, no flicker). Overall:
+ALL GREEN or ALL RED only if all three agree, NEUTRAL if none has a side, else MIXED. Per-strike 1m/5m changes.

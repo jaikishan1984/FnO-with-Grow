@@ -65,6 +65,7 @@ def record(chain: dict | None, t: float, save: bool = True) -> None:
     _buf.append(s)
     while _buf and t - _buf[0]["t"] > KEEP:
         _buf.pop(0)
+    _settle(t)
     if save:
         DIR.mkdir(parents=True, exist_ok=True)
         with _path(day).open("a") as f:
@@ -80,11 +81,20 @@ def _chg(old: dict, new: dict, side: str) -> float | None:
     return round(sum(new[side][k] - old[side][k] for k in ks) / len(ks), 1) if ks else None
 
 
-def _steady(t0: float, t1: float, side: str) -> float | None:
+# each timeframe on its own (user, 2026-12-09): sampling step for "steady", move needed for a side, "stuck" band,
+# and how long a new reading must hold before the verdict changes (stops the 2-second flicker)
+WIN = {1: {"step": 10, "move": 3, "stuck": 1.5, "hold": 10},
+       5: {"step": 30, "move": 6, "stuck": 4, "hold": 20},
+       15: {"step": 60, "move": 10, "stuck": 6, "hold": 40}}
+_stable: dict[int, dict] = {}   # mins → {"side", "since"}
+_pending: dict[int, tuple] = {}  # mins → (side, first seen)
+
+
+def _steady(t0: float, t1: float, side: str, step: int) -> float | None:
     """How steady the move was: net change / total up-and-down travel of the average premium (1 = one-way)."""
     pts, last = [], None
-    for s in _buf:  # 30-s steps: 2-s tick noise would make every move look unsteady
-        if t0 <= s["t"] <= t1 and (last is None or s["t"] - last >= 30 or s["t"] == t1):
+    for s in _buf:  # coarser steps than 2 s: tick noise would make every move look unsteady
+        if t0 <= s["t"] <= t1 and (last is None or s["t"] - last >= step or s["t"] == t1):
             pts.append(s)
             last = s["t"]
     path = []
@@ -96,45 +106,71 @@ def _steady(t0: float, t1: float, side: str) -> float | None:
     return round(abs(sum(path)) / travel, 2) if travel else None
 
 
+def _window(mins: int) -> dict:
+    now = _buf[-1]
+    old = _at(now["t"] - 60 * mins)
+    if not old or now["t"] - old["t"] < 60 * mins * 0.9:
+        return {"mins": mins, "ready": False}
+    c = WIN[mins]
+    ce, pe = _chg(old, now, "ce"), _chg(old, now, "pe")
+    w = {"mins": mins, "ready": True, "spot": round(now["spot"] - old["spot"], 1), "ce": ce, "pe": pe,
+         "ce_steady": _steady(old["t"], now["t"], "ce", c["step"]), "pe_steady": _steady(old["t"], now["t"], "pe", c["step"])}
+    if ce is None or pe is None:
+        w["raw"] = None
+    elif abs(ce) < c["stuck"] and abs(pe) < c["stuck"]:
+        w["raw"] = "stuck"
+    elif ce >= c["move"] and pe <= 0 and (w["ce_steady"] or 0) >= 0.4:
+        w["raw"] = "ce"
+    elif pe >= c["move"] and ce <= 0 and (w["pe_steady"] or 0) >= 0.4:
+        w["raw"] = "pe"
+    else:
+        w["raw"] = "mixed"
+    return w
+
+
+def _settle(t: float) -> None:
+    """Update each timeframe's verdict; a new reading must hold for WIN[m]["hold"] seconds before it replaces the old."""
+    for m in WIN:
+        raw = _window(m).get("raw")
+        st = _stable.get(m)
+        if raw is None:
+            continue
+        if st is None:
+            _stable[m] = {"side": raw, "since": t}
+        elif raw == st["side"]:
+            _pending.pop(m, None)
+        elif _pending.get(m, (None,))[0] != raw:
+            _pending[m] = (raw, t)
+        elif t - _pending[m][1] >= WIN[m]["hold"]:
+            _stable[m] = {"side": raw, "since": t}
+            _pending.pop(m, None)
+
+
+NAME = {"ce": "CALL side", "pe": "PUT side", "stuck": "Stuck", "mixed": "Mixed"}
+
+
 def view(t: float) -> dict | None:
     if len(_buf) < 2:
         return None
     now = _buf[-1]
     wins = []
-    for mins in (1, 5, 15):
-        old = _at(now["t"] - 60 * mins)
-        if not old or now["t"] - old["t"] < 60 * mins - 30:
-            wins.append({"mins": mins, "ready": False})
-            continue
-        wins.append({"mins": mins, "ready": True, "spot": round(now["spot"] - old["spot"], 1),
-                     "ce": _chg(old, now, "ce"), "pe": _chg(old, now, "pe"),
-                     "ce_steady": _steady(old["t"], now["t"], "ce"), "pe_steady": _steady(old["t"], now["t"], "pe")})
-    def side(x):
-        if not x or not x["ready"] or x["ce"] is None or x["pe"] is None:
-            return None
-        if abs(x["ce"]) < 4 and abs(x["pe"]) < 4:
-            return "chop"
-        if x["ce"] >= 6 and x["pe"] <= 0 and (x["ce_steady"] or 0) >= 0.4:
-            return "ce"
-        if x["pe"] >= 6 and x["ce"] <= 0 and (x["pe_steady"] or 0) >= 0.4:
-            return "pe"
-        return "mixed"
-    w5, w15 = wins[1], wins[2]
-    s5, s15 = side(w5), side(w15)
-    w = w5 if s5 else next((x for x in reversed(wins) if side(x)), None)
-    tone = side(w) if w else None
-    if not w:
-        verdict, tone = "Collecting premiums… (needs a few minutes)", "idle"
+    for m in WIN:
+        w = _window(m)
+        st = _stable.get(m) if w["ready"] else None
+        w.update(side=st and st["side"], name=st and NAME[st["side"]],
+                 since=st and datetime.fromtimestamp(st["since"], IST).strftime("%H:%M:%S"))
+        wins.append(w)
+    sides = [w["side"] for w in wins]
+    if None in sides:
+        overall, tone = "Collecting… (needs 15 minutes of premiums)", "idle"
+    elif all(x == "ce" for x in sides):
+        overall, tone = "ALL GREEN · CALL side on 1, 5 and 15 min", "ce"
+    elif all(x == "pe" for x in sides):
+        overall, tone = "ALL RED · PUT side on 1, 5 and 15 min", "pe"
+    elif all(x in ("stuck", "mixed") for x in sides):
+        overall, tone = "NEUTRAL · no side on any timeframe", "chop"
     else:
-        ce, pe, m = w["ce"], w["pe"], w["mins"]
-        also = ""
-        if w is w5 and s15:
-            also = (" · last 15 min agrees" if s15 == s5 else " · last 15 min: no clear side" if s15 in ("mixed", "chop")
-                    else " · last 15 min was the other side")
-        verdict = {"chop": f"Premiums stuck on both sides for {m} min (CALL {ce:+.1f}, PUT {pe:+.1f}): choppy, no momentum",
-                   "ce": f"CALL side in control: ITM CALLs {ce:+.1f} in {m} min, steady, while PUTs {pe:+.1f}",
-                   "pe": f"PUT side in control: ITM PUTs {pe:+.1f} in {m} min, steady, while CALLs {ce:+.1f}",
-                   "mixed": f"Mixed: CALL {ce:+.1f}, PUT {pe:+.1f} in {m} min: no clear side yet"}[tone] + also
+        overall, tone = "MIXED · the timeframes disagree", "mixed"
     per = {}
     for side in ("ce", "pe"):
         o1, o5 = _at(now["t"] - 60), _at(now["t"] - 300)
@@ -142,6 +178,6 @@ def view(t: float) -> dict | None:
                       "m1": round(v - o1[side][k], 1) if o1 and k in o1[side] and now["t"] - o1["t"] >= 50 else None,
                       "m5": round(v - o5[side][k], 1) if o5 and k in o5[side] and now["t"] - o5["t"] >= 280 else None}
                      for k, v in now[side].items()]
-    return {"verdict": verdict, "tone": tone, "windows": wins, "spot": now["spot"], "strikes": per,
+    return {"verdict": overall, "tone": tone, "windows": wins, "spot": now["spot"], "strikes": per,
             "ce": now["ce"], "pe": now["pe"], "at": datetime.fromtimestamp(now["t"], IST).strftime("%H:%M:%S"),
             "note": "Display only: premium history isn't available from Groww, so this isn't backtested yet (saved daily to test later)."}
