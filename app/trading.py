@@ -104,6 +104,8 @@ class Desk:
         expiry_day = expiry == datetime.fromtimestamp(now, IST).date()
         sig = {"id": uuid.uuid4().hex[:8], "created": now, "status": "pending", **hit,
                "expiry": expiry.isoformat(), "expiry_day": expiry_day}
+        from .context import trade_context
+        sig["quality"] = trade_context(bars_5m, hit["bar_time"], side)  # STRONG / NORMAL / WEAK (display only)
         if not chain or not chain.get("rows"):
             sig.update(status="filtered", filtered_by=["option chain unavailable: R4–R8 cannot be checked"])
             return self._push(sig)
@@ -261,6 +263,7 @@ class Desk:
                                    "index_sl", "index_target")}
         pos["target_on"] = sig.get("target_on", "index")
         pos["sl_on"] = sig.get("sl_on", "index")
+        pos["quality"] = sig.get("quality")
         pos.update(kind="paper", observed=bool(sig.get("observed")), entry_spot=sig["spot"], entry_bar=sig["bar_time"], opened=now, status="open",
                    ltp=sig["entry_premium"], pnl_pts=0.0, pnl_inr=0.0)
         self.positions.insert(0, pos)

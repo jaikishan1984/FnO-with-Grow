@@ -151,6 +151,7 @@ def summarize(desk: Desk, now: float, live_since: float | None) -> dict:
     def is_missed(ts):
         return live_since is None or ts < live_since
     trades = [{"side": p["side"], "contract": p["contract"], "symbol": p["trading_symbol"], "qty": p["qty"],
+               "quality": (p.get("quality") or {}).get("label"),
                "buy_time": _hm(p["opened"]), "buy": p["entry_premium"],
                "sell_time": _hm(p["closed"]) if p["status"] == "closed" else None, "sell": p.get("exit_premium"),
                "ltp": p["ltp"], "reason": p.get("exit_reason"), "pnl_inr": p["pnl_inr"], "status": p["status"],

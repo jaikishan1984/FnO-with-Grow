@@ -61,7 +61,9 @@ function renderAction() {
   const w = g.watch;
   const strikes = strikesHTML(w, g.tone);
   const foot = g.foot ? `<div class="mute" style="margin-top:8px;font-size:12px">${esc(g.foot)}</div>` : "";
-  setHTML("action", `<h2>${esc(g.title)}</h2>${g.lines.filter(Boolean).map((l) => `<div class="line">${esc(l)}</div>`).join("")}${strikes}${warns}${btns}${nt}${foot}`);
+  const q = g.quality;  // user, 2026-12-09: STRONG / NORMAL / WEAK from the last hour and the day so far
+  const qual = q ? `<div class="quality q-${q.label}"><b>${esc(q.headline)}</b>${q.lines.map((l) => `<div>${esc(l)}</div>`).join("")}</div>` : "";
+  setHTML("action", `<h2>${esc(g.title)}</h2>${g.lines.filter(Boolean).map((l) => `<div class="line">${esc(l)}</div>`).join("")}${qual}${strikes}${warns}${btns}${nt}${foot}`);
   $("action").className = "action tone-" + g.tone + (w && w.lean ? " lean-" + w.lean : "");
   const wb = g.watching;
   $("watchbox").style.display = wb ? "" : "none";
@@ -154,6 +156,7 @@ function renderDay() {
     const live = r.status === "open";
     let [kl, kc] = KIND[r.kind];
     if (r.kind === "missed" && r.why) kl = "Missed · " + r.why;
+    const qb = r.quality ? ` <span class="qb q-${r.quality}">${r.quality === "STRONG" ? "💪 STRONG" : r.quality === "WEAK" ? "⚠️ WEAK" : "NORMAL"}</span>` : "";
     const res = live ? `<span class="eye"><i>👁</i>LIVE</span>`
       : `<span class="res ${r.pnl_inr > 0 ? "ok" : "no"}">${r.pnl_inr > 0 ? "✓ " : "✗ "}${esc((r.reason || "").replace(/ \(.*/, "") || "closed")}</span>`;
     const nm = r.nifty_move == null ? "—" : `<b class="${r.nifty_move >= 0 ? "pos" : "neg"}">${r.nifty_move >= 0 ? "+" : ""}${Math.round(r.nifty_move)}</b>
@@ -162,7 +165,7 @@ function renderDay() {
     return `<tr class="${r.kind}${live ? " live" : ""}">
       <td><span class="badge ${kc}">${kl}</span></td>
       <td><b>${r.in}</b><span class="faint"> → ${r.out || "now"}</span></td>
-      <td><span class="side s-${r.side}">${r.side === "CE" ? "CALL" : "PUT"}</span> ${esc(r.contract.replace(/^NIFTY \d+ \w+ /, ""))}</td>
+      <td><span class="side s-${r.side}">${r.side === "CE" ? "CALL" : "PUT"}</span> ${esc(r.contract.replace(/^NIFTY \d+ \w+ /, ""))}${qb}</td>
       <td>₹${fmt(r.buy)} <span class="faint">→</span> ₹${fmt(r.sell)}</td>
       <td>${op}</td><td>${nm}</td>
       <td><b>${inr(r.money_in)}</b><div class="faint">${r.qty} qty × ₹${fmt(r.buy)}</div></td>

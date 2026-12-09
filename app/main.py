@@ -583,6 +583,16 @@ def _with_day_counts(sm: dict, tl: dict) -> dict:
     return sm
 
 
+def _quality(p: dict) -> dict:
+    """STRONG / NORMAL / WEAK for a trade (computed from today's candles for trades opened before the label existed)."""
+    if p.get("quality"):
+        return p["quality"]
+    if p.get("entry_bar") and S["candles"].get("5m"):
+        from .context import trade_context
+        p["quality"] = trade_context(S["candles"]["5m"], p["entry_bar"], p["side"])
+    return p.get("quality") or {}
+
+
 def day_timeline(t: float) -> dict:
     """ONE list of every trade the rules produced today, 9:15–15:20 (user, 2026-12-08):
     missed = replay while the desk was off · taken = counted paper/live trades · watched = after the day's ₹ stop."""
@@ -593,7 +603,7 @@ def day_timeline(t: float) -> dict:
                 "in": _hm(p["opened"]), "out": _hm(p["closed"]) if p["status"] == "closed" else None,
                 "buy": p["entry_premium"], "sell": p.get("exit_premium") if p["status"] == "closed" else p.get("ltp"),
                 "status": p["status"], "reason": p.get("exit_reason"), "pnl_inr": round(p.get("pnl_inr") or 0),
-                **trading.moves(p)}
+                "quality": _quality(p).get("label"), **trading.moves(p)}
 
     def money(r):  # money put in, charges split like a contract note, net after charges
         r["money_in"] = round(r["buy"] * r["qty"])
@@ -620,6 +630,7 @@ def day_timeline(t: float) -> dict:
                              "side": x["side"], "contract": x["contract"], "qty": x["qty"],
                              "in": x["buy_time"], "out": x["sell_time"], "buy": x["buy"], "sell": x["sell"] or x["ltp"],
                              "status": x["status"], "reason": x["reason"], "pnl_inr": round(x["pnl_inr"] or 0),
+                             "quality": x.get("quality"),
                              **{k: x.get(k) for k in ("option_pts", "nifty_in", "nifty_out", "nifty_move")}})
     rows = [money(r) for r in sorted(rows, key=lambda r: r["in"])]
     def tot(rs):
@@ -778,7 +789,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                           f"2. Book profit at ₹{pend['target_premium']:.2f}  (+{pend['target_pts']:.1f} pts = +₹{pend['reward_inr']:,.0f})",
                           f"3. Stop loss at ₹{pend['sl_premium']:.2f}  (−{pend['sl_pts']:.1f} pts = −₹{pend['risk_inr']:,.0f})",
                           f"Decide by {_hm(exp)} — the signal expires after that." + (" (Practice clock is paused until you choose.)" if dry() else "")],
-                "warnings": pend.get("warnings", [])}
+                "warnings": pend.get("warnings", []), "quality": pend.get("quality")}
     op = next((p for p in desk.positions if p["status"] == "open"), None)
     if op:
         sign = "+" if op["pnl_pts"] >= 0 else ""
@@ -789,7 +800,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                           (f"NIFTY {op['entry_spot']:.0f} → {op['spot_now']:.0f} ({(1 if op['side'] == 'CE' else -1) * (op['spot_now'] - op['entry_spot']):+.0f} pts) for {op['pnl_pts']:+.1f} option pts. "
                            if op.get("spot_now") and op.get("entry_spot") else "")
                           + "The desk exits at the target, the stop or 15:20."
-                          + (f"  ({op['note']})" if op.get("note") else "")]}
+                          + (f"  ({op['note']})" if op.get("note") else "")], "quality": _quality(op) or None}
     last = next((p for p in desk.positions if p["status"] == "closed"), None)
     if last and t - last["closed"] < 600:
         good = last["pnl_inr"] > 0

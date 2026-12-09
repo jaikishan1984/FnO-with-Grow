@@ -73,3 +73,6 @@ strikes within 1 NIFTY pt of the fastest. 15-min chart shown as info only (didn'
 Dashboard verdicts (user, 2026-12-09): box 1 = 9:15–9:30 opening result (day bias); box 2 = first hour 9:15–10:30:
 TRENDY GREEN / TRENDY RED / CHOPPY from the tested 5-min choppy rule, with 15-min candles + Supertrend as confirmation
 (`first_hour` in /api/state). Both are fixed once decided; the live box below shows the current trend and trades.
+Trade quality (user, 2026-12-09): every signal/trade gets STRONG / NORMAL / WEAK (`app/context.py`, display only, never
+blocks): trending = net move ≥ 25% of the window's range; STRONG = last 1h AND day-so-far trending (tested 85%), NORMAL =
+one (69%), WEAK = neither (50%). 2h/3h shown as context; direction with/against the trade didn't help (setups buy dips).
