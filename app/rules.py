@@ -271,6 +271,18 @@ class Engine:
             for h in hits:  # watch only: paper-tracked, not counted
                 h.update(late=True, watch_why=(f"CHOPPY DAY: NIFTY moved {ch_['net']:+.0f} of a {ch_['range']:.0f}-pt range 9:15–"
                                                f"{ch_['at']} ({ch_['efficiency']:.0%}, entry window closed)"))
+        pa = cfg.get("price_action", {})
+        if hits and pa.get("enabled"):
+            keep = []
+            for h in hits:
+                chk = self.price_action(series, entry_idx, h["side"])
+                h["price_action"] = chk
+                if chk["ok"]:
+                    keep.append(h)
+                elif observe:  # watch only: paper-tracked, not counted
+                    h.update(late=True, watch_why=f"WEAK PRICE ACTION: {chk['why']}")
+                    keep.append(h)
+            hits = keep
         if cfg.get("strength", {}).get("enabled", True) and "15m" in series:
             sc = strength.score(series, entry_idx, cfg)
             for h in hits:
@@ -297,6 +309,30 @@ class Engine:
             return float(operand), float(operand)
         arr = s.get(str(operand))
         return arr[i], arr[i - 1] if i else None
+
+    def price_action(self, series: dict, entry_idx: int, side: str) -> dict:
+        """User, 2026-12-09 (price action first). Tested on 60 days (research/pa1m.py): 77% → 88%, losses 9 → 3.
+        1. the 5-min entry candle closes in the top `min_close_pos` of its range (bottom for a PUT): no big wick against;
+        2. its last 3 one-minute candles moved with the trade (net ≥ 0). Skipped if the 1-min candles aren't there."""
+        pa = self.cfg.get("price_action", {})
+        etf = self.cfg["entry_timeframe"]
+        b = series[etf].c[entry_idx]
+        sg = 1 if side == "CE" else -1
+        rng = b["h"] - b["l"]
+        pos = ((b["c"] - b["l"]) if sg == 1 else (b["h"] - b["c"])) / rng if rng > 0 else 0.0
+        need = float(pa.get("min_close_pos", 0.7))
+        t_end = b["t"] + TF_SECONDS[etf]
+        n = int(pa.get("one_min_candles", 3))
+        m1 = [x for x in (series["1m"].c if "1m" in series else []) if t_end - 60 * n <= x["t"] < t_end]
+        net = sg * (m1[-1]["c"] - m1[0]["o"]) if len(m1) == n else None
+        why = []
+        if pos < need:
+            why.append(f"entry candle closed at {pos:.0%} of its range {'from the low' if sg == 1 else 'from the high'} "
+                       f"(need ≥ {need:.0%}: wick against the trade)")
+        if net is not None and net < 0:
+            why.append(f"last {n} one-minute candles moved {abs(net):.2f} pts against the trade")
+        return {"ok": not why, "close_pos": round(pos, 2), "net_1m": None if net is None else round(net, 1),
+                "why": "; ".join(why), "has_1m": net is not None}
 
     def latest(self, candles: dict[str, list[dict]], now: float) -> tuple[int | None, list[dict], dict]:
         """Evaluate on the most recent closed entry candle. Returns (idx, hits, snapshot)."""

@@ -46,6 +46,7 @@ async function loadCandles(tf) {
 function renderAction() {
   renderOpening();
   renderFirstHour();
+  renderPulse();
   const g = S.guide;
   let btns = "";
   if (g.tone === "signal") {
@@ -295,4 +296,22 @@ function renderFirstHour() {
       (trendy ≥ ${Math.round(h.need * 100)}%) · green candles <b>${h.green5}/${h.n5}</b></span>
     <span class="kv">15-min: green candles <b>${h.green15}/${h.n15}</b> · Supertrend <b>${st}</b></span>
     <span class="kv">${esc(h.advice)}</span>`);
+}
+
+// user, 2026-12-09: live price action of ITM CALL / PUT premiums vs NIFTY spot (display only)
+function renderPulse() {
+  const P = S.pulse;
+  $("pulsebox").style.display = P ? "" : "none";
+  if (!P) return;
+  const sg = (x) => x == null ? "—" : `<b class="${x > 0 ? "pos" : x < 0 ? "neg" : ""}">${x > 0 ? "+" : ""}${x}</b>`;
+  const st = (x) => x == null ? "" : ` <span class="faint">(${Math.round(x * 100)}% steady)</span>`;
+  const rows = P.windows.map((w) => w.ready
+    ? `<tr><td>Last ${w.mins} min</td><td>${sg(w.spot)}</td><td>${sg(w.ce)}${st(w.ce_steady)}</td><td>${sg(w.pe)}${st(w.pe_steady)}</td></tr>`
+    : `<tr><td>Last ${w.mins} min</td><td colspan="3" class="faint">collecting…</td></tr>`).join("");
+  const now = (o) => Object.entries(o).map(([k, v]) => `${k} ₹${v}`).join(" · ");
+  setHTML("pulsebox", `<h2>Premium pulse · live price action (${esc(P.at)})</h2>
+    <div class="pv t-${P.tone}">${esc(P.verdict)}</div>
+    <table class="pt"><tr><th></th><th>NIFTY pts</th><th>ITM CALL premium</th><th>ITM PUT premium</th></tr>${rows}</table>
+    <span class="kv faint">CALLs ${esc(now(P.ce))}</span><span class="kv faint">PUTs ${esc(now(P.pe))}</span>
+    <span class="kv faint">${esc(P.note)}</span>`);
 }

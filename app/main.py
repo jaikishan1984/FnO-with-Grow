@@ -20,6 +20,7 @@ from . import catchup
 from .glitches import Glitches
 from . import charges as charges_mod
 from . import chain as ch
+from . import pulse
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
 from datetime import datetime, time as dtime
@@ -91,6 +92,10 @@ async def tick() -> None:
             raise _SkipCandles
         new = {tf: await p.candles(tf) for tf in TF_SECONDS}
         try:
+            new["1m"] = await p.candles_1m()  # price action inside the entry candle
+        except MCPError:
+            new["1m"] = S["candles"].get("1m", [])
+        try:
             new["fut5m"] = await p.futures_candles()  # volume for VWAP / volume surge (index has none)
         except MCPError:
             new["fut5m"] = S["candles"].get("fut5m", [])
@@ -107,6 +112,7 @@ async def tick() -> None:
         S["chain"], S["chain_at"] = await p.option_chain(), t
     else:
         await quick_prices(p)  # every 2 s: NIFTY spot + the watched strikes + any open trade
+    pulse.record(S["chain"], t, save=not dry())
     S["last_update"] = time.time()
     if dry() and datetime.fromtimestamp(t, IST).time() >= dtime(15, 31):
         S["mock"].clock.pause()  # practice day is over: freeze and show the summary
@@ -167,6 +173,7 @@ async def quick_prices(p) -> None:
             ch_["spot"] = float(q["ltp"])
         syms = {x["symbol"] for x in (S.get("watch") or {}).get("strikes", [])}
         syms |= {pos["trading_symbol"] for pos in S["desk"].positions if pos["status"] == "open"}
+        syms |= pulse.pulse_symbols(ch_)  # premium pulse: 3 ITM CALLs + 3 ITM PUTs
         if syms:
             raw = await p.call_tool("get_ltp", {"segment": "FNO", "query_type": "fno", "search_queries": sorted(syms)})
             got = {v.get("symbol"): v.get("ltp") for v in ((_unwrap(raw) or {}).get("ltp_results") or {}).values()}
@@ -261,7 +268,8 @@ def auto_take(sig: dict, guard: dict, t: float, desk: Desk | None = None) -> Non
         v = v + [sig.get("watch_why") or "after the 12:15 entry window"]
     if v and (desk.day_stop(guard, t) or guard.get("kill_switch") or sig.get("late")) and guard.get("mode") == "paper" \
             and guard.get("observe_after_stop", True) \
-            and all("daily loss limit" in x or "daily profit target" in x or "kill switch" in x or "entry window" in x for x in v):
+            and all("daily loss limit" in x or "daily profit target" in x or "kill switch" in x or "entry window" in x
+                    or (sig.get("late") and x == sig.get("watch_why")) for x in v):
         # user, 2026-12-08: trading is stopped (₹ day stop or Stop button) but keep watching every setup:
         # paper-track the signal, NOT counted in the day's P&L
         why = ("the day stop" if desk.day_stop(guard, t) else "you pressed Stop trading" if guard.get("kill_switch")
@@ -1032,7 +1040,7 @@ def api_state():
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "opening": opening_box(t, rules), "first_hour": first_hour_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "opening": opening_box(t, rules), "first_hour": first_hour_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }

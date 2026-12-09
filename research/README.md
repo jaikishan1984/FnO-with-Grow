@@ -51,3 +51,11 @@ Old counter-candle P1 or P3 with 1:1 exits: 64%. P1-strong alone fires once in 6
 - Same + hold while the entry candle's body isn't covered: 62–67% target, net +386 to +460.
 - Exit only if premium still flat (±3/±5) after 4–6 candles, with or without body hold: 52–71% target, net +314 to +488.
 - Stops barely drop (9 → 7–8): 5 of 9 stops hit within 20 min, before any time exit. NOT ADOPTED (every variant earns less).
+
+### Price action on 1-minute candles (user, 2026-12-09) — `pull1m.py`, `pa1m.py`
+- Groww keeps 1-min NIFTY spot candles for the whole 60-day window (61 days pulled).
+- ADOPTED: entry 5-min candle closes in the top 70% of its range (bottom for PUT) AND the last 3 one-min candles moved with
+  the trade: 77% (34/44) → 88% (29/33), losses 9 → 3, net +500 → +520; every 20-day block holds (7/10, 8/8, 14/15).
+  Skipped trades won 45%. Engine replay with the rule: 29/34 = 85%, 4 lost.
+- Not useful alone: 1-min colour counts, 1-min efficiency over 15/30 min, higher-highs counts.
+- ITM premium pulse (CE/PE premiums vs spot): no premium history at this resolution → display only, logged to data/pulse/.

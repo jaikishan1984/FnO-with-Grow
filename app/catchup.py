@@ -128,6 +128,7 @@ async def run(call_tool, candles: dict, chain_now: dict, rules: dict, guard: dic
         desk.mark(ch, c5[: i + 1], rules, g, t)
         desk.expire(g, t)
         idx, hits, _ = eng.latest({"5m": c5[: i + 1], "15m": [b for b in c15 if b["t"] + 900 <= t],
+                                   "1m": [b for b in candles.get("1m", []) if b["t"] + 60 <= t],
                                    "fut5m": [b for b in candles.get("fut5m", []) if b["t"] + 300 <= t]}, t)
         if idx != i:
             continue

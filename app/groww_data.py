@@ -142,6 +142,12 @@ class GrowwFeed:
         args.update(interval_in_minutes=TF_SECONDS[tf] // 60)
         return parse_candles(await self.call_tool(tool, args))
 
+    async def candles_1m(self) -> list[dict]:
+        """Today's 1-minute NIFTY candles (price action check on the entry candle)."""
+        tool, args = self._tool("candles")
+        args.update(interval_in_minutes=1, last_n_days=1)
+        return parse_candles(await self.call_tool(tool, args))
+
     async def futures_candles(self) -> list[dict]:
         tool, args = self._tool("futures_candles")
         if not tool:

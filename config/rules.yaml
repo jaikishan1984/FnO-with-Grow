@@ -21,6 +21,11 @@ session:                     # user, 2026-12-08: 9:15–9:30 WATCH only (indicat
 # CHOPPY DAY (user's experience, 2026-12-09): judge 9:15–10:30 (first 15 five-minute candles). If NIFTY's net move
 # (9:15 open → 10:30 close) is under min_efficiency of that hour's high–low range, the day is CHOPPY: no new counted
 # trades after 10:30 (watched only). 60-day test: 69% → 77% (34/44), losses 19 → 9; 0.30–0.50 all give 74–77%.
+# PRICE ACTION (user, 2026-12-09: "always think in price action"). A setup only counts if the 5-min entry candle
+# closes in the top 70% of its range (bottom for PUT: no big wick against) AND its last 3 one-minute candles moved
+# with the trade. Otherwise it is watched only. 60-day test: 77% (34/44) → 88% (29/33), losses 9 → 3, same profit.
+price_action: {enabled: true, min_close_pos: 0.7, one_min_candles: 3}
+
 choppy_day: {enabled: true, at: "10:30", candles: 15, min_efficiency: 0.35}
 
 # DAY BIAS at 9:30 (user, 2026-12-08): the 10 core strength indicators decide the day's side once, at the

@@ -76,3 +76,7 @@ TRENDY GREEN / TRENDY RED / CHOPPY from the tested 5-min choppy rule, with 15-mi
 Trade quality (user, 2026-12-09): every signal/trade gets STRONG / NORMAL / WEAK (`app/context.py`, display only, never
 blocks): trending = net move ≥ 25% of the window's range; STRONG = last 1h AND day-so-far trending (tested 85%), NORMAL =
 one (69%), WEAK = neither (50%). 2h/3h shown as context; direction with/against the trade didn't help (setups buy dips).
+Price action (user, 2026-12-09): `price_action` in rules.yaml: entry 5m candle closes in top 70% of its range (bottom for PE)
+AND its last 3 one-minute candles (`candles_1m`, Groww interval 1) moved with the trade, else watch only (60 days: 77% → 85–88%,
+losses 9 → 3–4). Premium pulse (`app/pulse.py`): 3 ITM CE + 3 ITM PE premiums vs spot every 10 s, 1/5/15-min verdict,
+display only, samples saved to data/pulse/<date>.jsonl for later testing.
