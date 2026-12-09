@@ -841,12 +841,10 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "lines": [f"Signals on every closed 5-min candle from {start[0]}:{start[1]:02d} to {end[0]}:{end[1]:02d}."]}
     chop = day_choppy(t, rules)
     if chop and chop["choppy"] and not any(p["status"] == "open" and not p.get("observed") for p in desk.today_positions(t)):
-        return {"tone": "done", "title": "🌀 CHOPPY DAY: stop trading today",
-                "lines": [f"9:15–{chop['at']}: NIFTY moved only {chop['net']:+.0f} pts inside a {chop['range']:.0f}-pt range "
-                          f"({chop['efficiency']:.0%} of it): no clear up or down trend formed.",
-                          "No new counted trades today (60-day test: skipping these days lifted wins 69% → 77%).",
-                          "The desk keeps watching; setups are paper-tracked, not counted."],
-                "watching": watching_box(t, rules, guard, desk)}
+        # the numbers are in the 9:15–10:30 tile above: one box only (user, 2026-12-09: no repeats)
+        wb = watching_box(t, rules, guard, desk)
+        return {"tone": "wait", "title": "🌀 Choppy day: no new counted trades · 👁 still watching",
+                "lines": wb["lines"], "watch": wb["watch"]}
     count_days = sorted({d for x in rules.get("setups", []) if x.get("enabled", True) is not False for d in (x.get("days") or [])})
     if count_days and n.strftime("%a") not in count_days and not dry():
         # only when a setup lists `days` (watch-only on other days); the user chose every day (2026-12-09), so unused now
