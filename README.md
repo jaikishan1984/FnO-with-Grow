@@ -17,14 +17,17 @@ Data comes only from **Groww's official MCP server** (you log in with your own G
 - **9:15–9:30 · Opening:** first tile shows the 9:15–9:30 result (🟢 GREEN / 🔴 RED / ⚪ NEUTRAL) from a 10-indicator meter.
 - **9:30–10:30 · First hour:** second tile, verdict at 10:30: 📈 TRENDY GREEN / 📉 TRENDY RED / 🌀 CHOPPY.
   A **choppy day** (NIFTY kept < 35% of its 9:15–10:30 swing) means no new counted trades after 10:30.
-- **Every hour to 14:30:** one small tile per hour (10:30–11:30 … 13:30–14:30), each with a one-line reason
+- **Every hour to 15:30:** one small tile per hour (10:30–11:30 … 14:30–15:30), each with a one-line reason
   and that hour's trades, or why there was no signal.
+- **Day summary (final at 15:30):** how the whole day was (TRENDY GREEN / RED, NEUTRAL or CHOPPY, same rule on 9:15–15:30),
+  the day hour by hour, all trades (counted, watched, missed) and 2–3 pointers on what went right or wrong.
+  Also written at the top of the day report.
 - **Premium pulse (9:15–15:30, every 2 s):** the 3 nearest ITM CALLs and PUTs vs NIFTY, judged separately over
   1, 5 and 15 minutes. ALL GREEN / ALL RED only when all three agree. Information only (not backtested yet).
 - **9:35–14:00 · Action:** checks the rules on every closed 5-minute candle. When all pass, the desk shows the trade
   (strike, entry, target, stop) and, in auto paper mode, takes it. Each trade is labelled **💪 STRONG / NORMAL / ⚠️ WEAK**
   from how trending the last hour and the whole day were.
-- **After 14:00 · Keep watching:** later setups are paper-tracked as *watch only* (dimmed, not counted).
+- **After 14:00 · Keep watching (until 15:15):** later setups are paper-tracked as *watch only* (dimmed, not counted).
 - **15:20 · Square-off:** any open trade is closed; a day report is written to `data/reports/<date>.md`.
 - **Day table:** every trade today — taken, **missed** (desk was off) and watch-only — with option points, NIFTY move,
   money needed, Groww charges and net P&L.
@@ -101,7 +104,7 @@ Tested on 60 days of Groww data (`research/README.md`): about **85% of trades re
 ### Reading the screen
 - **Top bar:** NIFTY price, date, time, data status, Stop trading button. A red **EXPIRY DAY** banner on expiry day.
 - **Premium pulse (big glowing box):** 1 / 5 / 15-minute verdicts for the ITM CALL and PUT premiums, and the overall verdict.
-- **Verdict tiles:** 9:15–9:30, 9:15–10:30, then one per hour to 14:30. Rule: how much of its swing NIFTY kept —
+- **Verdict tiles:** 9:15–9:30, 9:15–10:30, then one per hour to 15:30, and the day summary card under them. Rule: how much of its swing NIFTY kept —
   TRENDY ≥ 35%, NEUTRAL 20–35%, CHOPPY < 20%.
 - **Main box:** what the desk is doing now (watching, signal, in a trade with its STRONG/NORMAL/WEAK label, day done).
 - **Stat boxes:** CALL/PUT signals, trades taken, missed, won, lost, profit, loss, net P&L.

@@ -91,3 +91,7 @@ Sleep gaps (user, 2026-12-09: desk is ON while Groww is logged in, Mac asleep or
 market hours with a token older than the gap = gap. On wake: open paper trades checked on 1-min option candles (target/stop/
 15:20 hit while asleep → closed at that price/time); replay trades that started in the gap are adopted as COUNTED paper trades.
 "Missed (desk off)" now only means before the desk's first start today. Heartbeat in data/alive.json.
+Day verdict (user, 2026-12-09): 7 tiles (9:15–9:30, 9:15–10:30, hourly 10:30 … 14:30–15:30); watch-only setups until 15:15
+(`observe_until`), counted entries still until 14:00. `day_verdict` in /api/state + card under the tiles + day report: whole
+day 9:15–15:30 judged by the same kept-of-swing rule (TRENDY ≥ 35% with side, NEUTRAL 20–35%, CHOPPY < 20%), the hour-by-hour
+story, counted/watched/missed trades, and 2–3 rule-based pointers (each counted trade, whether the 10:30 choppy call held). Final at 15:30.

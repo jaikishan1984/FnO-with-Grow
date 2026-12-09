@@ -370,6 +370,13 @@ def save_report(t: float) -> str:
         L += ["", "Assumptions: " + " ".join(cu["assumptions"])]
     if r["not_taken"]:
         L += ["", "Setups not traded:"] + [f"- {x['time']} {x['side']}: {x['status']}: {x['why']}" for x in r["not_taken"]]
+    D = None if r["practice"] else day_verdict(t, load("rules.yaml"), (tl := day_timeline(t)),
+                                               hour_boxes(t, load("rules.yaml"), tl), first_hour_box(t, load("rules.yaml")))
+    if D:
+        clean = lambda x: x.replace("**", "")  # noqa: E731
+        L[2:2] = (["## Day verdict: " + D["verdict"], clean(D["reason"]) + ".", "", "How the day went:"]
+                  + [f"- {clean(x)}" for x in D["story"]] + ["", "Trades:"] + [f"- {clean(x)}" for x in D["trades"]]
+                  + ["", "What went right / wrong:"] + [f"- {clean(x)}" for x in D["pointers"]] + ["", "## Details", ""])
     (out / f"{name}.md").write_text("\n".join(L) + "\n")
     journal("day_report", **{k: v for k, v in r.items() if k not in ("trades", "not_taken")})
     return name
@@ -1042,11 +1049,109 @@ def _why_no_signal(a: str, b: str, rows: list, rules: dict, t: float) -> str:
     return "**No setup formed**: no 5-min candle met all conditions of P1 (strong dip in a trend) or P3 (calm pullback)"
 
 
-HOURS = (("10:30", "11:30"), ("11:30", "12:30"), ("12:30", "13:30"), ("13:30", "14:30"))
+HOURS = (("10:30", "11:30"), ("11:30", "12:30"), ("12:30", "13:30"), ("13:30", "14:30"), ("14:30", "15:30"))
+
+
+KIND_WORD = {"green": "trended up", "red": "trended down", "neutral": "drifted (neutral)", "choppy": "choppy"}
+
+
+def _rs(x: float) -> str:
+    return f"₹{x:+,.0f}".replace("₹+", "+₹").replace("₹-", "−₹")
+
+
+def day_verdict(t: float, rules: dict, tl: dict | None, hours: list[dict], fh: dict | None) -> dict | None:
+    """User, 2026-12-09: at 15:30 conclude the day: how was the day (trendy which side / neutral / choppy, same
+    'how much of the swing NIFTY kept' rule on the whole 9:15–15:30 day), the story hour by hour, every trade
+    (counted, watched, missed) and 2–3 pointers on what went right or wrong. Live 'so far' before 15:30."""
+    day = ist_date(int(t))
+    c5 = [x for x in (S["candles"].get("5m") or []) if ist_date(x["t"]) == day and x["t"] <= t]
+    if len(c5) < 3:
+        return None
+    d0 = datetime.fromtimestamp(t, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    final = t >= d0 + (15 * 60 + 30) * 60
+    net = c5[-1]["c"] - c5[0]["o"]
+    rng = max(x["h"] for x in c5) - min(x["l"] for x in c5)
+    eff = abs(net) / rng if rng else 0.0
+    kind = ("green" if net > 0 else "red") if eff >= 0.35 else "neutral" if eff >= 0.2 else "choppy"
+    verdict = {"green": "📈 TRENDY DAY · GREEN (CALL side)", "red": "📉 TRENDY DAY · RED (PUT side)",
+               "neutral": "⚪ NEUTRAL DAY", "choppy": "🌀 CHOPPY DAY"}[kind]
+    reason = (f"NIFTY {'rose' if net > 0 else 'fell'} **{abs(net):.0f} pts** from the 9:15 open"
+              f"{' to the close' if final else ' so far'}, keeping **{eff:.0%}** of its **{rng:.0f}-pt** day range")
+    # story: the tiles in order, equal neighbours merged
+    parts = []
+    if fh and fh.get("done"):
+        fk = "choppy" if "CHOPPY" in (fh.get("verdict") or "") else ("green" if (fh.get("net") or 0) > 0 else "red")
+        parts.append(["09:15", "10:30", fk])
+    for h in hours:
+        if h["kind"] == "wait":
+            continue
+        if parts and parts[-1][2] == h["kind"] and parts[-1][1] == h["from"]:
+            parts[-1][1] = h["to"] if h["done"] else _hm(t)
+        else:
+            parts.append([h["from"], h["to"] if h["done"] else _hm(t), h["kind"]])
+    story = [f"{a}–{b}: **{KIND_WORD[k]}**" for a, b, k in parts]
+    counts = {k: sum(h["kind"] == k for h in hours) for k in ("green", "red", "neutral", "choppy")}
+    rows = (tl or {}).get("rows", [])
+    def grp(kd):
+        rs = [r for r in rows if r["kind"] == kd]
+        cl = [r for r in rs if r["status"] == "closed"]
+        return {"n": len(rs), "won": sum(r["pnl_inr"] > 0 for r in cl), "lost": sum(r["pnl_inr"] <= 0 for r in cl),
+                "open": len(rs) - len(cl), "pnl": sum(r["pnl_inr"] for r in rs),
+                "net": sum(r.get("net_inr", r["pnl_inr"]) for r in rs)}
+    tk, wa, mi = grp("taken"), grp("watched"), grp("missed")
+    trades = []
+    for label, g, word in (("Counted", tk, "taken"), ("Watched only", wa, "watched"), ("Missed (desk off)", mi, "missed")):
+        if g["n"]:
+            trades.append(f"{label}: **{g['n']}** · won {g['won']} · lost {g['lost']}"
+                          + (f" · open {g['open']}" if g["open"] else "") + f" · **{_rs(g['pnl'])}**"
+                          + (f" (after charges {_rs(g['net'])})" if label == "Counted" else ""))
+    if not tk["n"]:
+        trades.insert(0, "Counted: **0** trades today")
+    # pointers: what went right / wrong, plain and rule-based
+    def hour_of(hm):
+        for h in hours:
+            if h["from"] <= hm < h["to"]:
+                return h
+        return None
+    pts = []
+    for r in [r for r in rows if r["kind"] == "taken" and r["status"] == "closed"][:3]:
+        h = hour_of(r["in"])
+        where = (f"in a **{h['verdict'].split(' ', 1)[1].title()}** hour ({h['from']}–{h['to']})" if h
+                 else "in the first hour (9:15–10:30)")
+        q = f"**{r['quality']}** trade " if r.get("quality") else ""
+        side = "CALL" if r["side"] == "CE" else "PUT"
+        if r["pnl_inr"] > 0:
+            pts.append(f"✅ {r['in']} {side} won **{_rs(r['pnl_inr'])}**: all rules passed, {q}{where}; target hit at {r['out']}.")
+        else:
+            why = ("the market had no clear direction then, so the stop was more likely" if not h or h["kind"] in ("neutral", "choppy")
+                   else "NIFTY turned against it right after entry")
+            pts.append(f"❌ {r['in']} {side} lost **{_rs(r['pnl_inr'])}**: all rules passed, but it was a {q}{where}: {why}. "
+                       "A loss inside the rules, not a mistake.")
+    trendy = [h for h in hours if h["kind"] in ("green", "red") and h["done"]]
+    choppy_call = bool(fh and fh.get("done") and "CHOPPY" in (fh.get("verdict") or ""))
+    if choppy_call:
+        if kind in ("green", "red") or len(trendy) >= 2:
+            mv = sum(h["net"] for h in trendy)
+            pts.append(f"⚠️ The **10:30 choppy-day call** stopped counted trades, but later **{len(trendy)} hour(s) trended** "
+                       f"({mv:+.0f} pts). The watched trades show what the rules would have done: "
+                       f"{wa['won']} won, {wa['lost']} lost, **{_rs(wa['pnl'])}**.")
+        else:
+            pts.append(f"✅ The **10:30 choppy-day call** was right: the rest of the day stayed range-bound"
+                       + (f" (watched trades: {wa['won']} won, {wa['lost']} lost, **{_rs(wa['pnl'])}**)." if wa["n"] else "."))
+    elif not tk["n"] and trendy:
+        pts.append(f"⚠️ **{len(trendy)} hour(s) trended** but no counted trade: no candle met all conditions of P1 or P3 "
+                   "with strong price action.")
+    if mi["n"]:
+        pts.append(f"ℹ️ **{mi['n']} trade(s) missed** because the desk was not running then ({_rs(mi['pnl'])}).")
+    if not pts:
+        pts.append("No trades and no strong trend: a quiet day; sitting out was in line with the rules.")
+    return {"final": final, "at": _hm(t), "kind": kind, "verdict": verdict, "reason": reason, "net": round(net, 1),
+            "range": round(rng, 1), "eff": round(eff, 2), "story": story, "hour_counts": counts, "trades": trades,
+            "pointers": pts[:3], "counted": tk, "watched": wa, "missed": mi}
 
 
 def hour_boxes(t: float, rules: dict, tl: dict | None) -> list[dict]:
-    """User, 2026-12-09: after the 9:15–10:30 verdict, one small verdict per hour until 14:30:
+    """User, 2026-12-09: after the 9:15–10:30 verdict, one small verdict per hour until 15:30 (14:30–15:30 added later):
     TRENDY GREEN / TRENDY RED (net move ≥ 35% of the hour's range, same as the choppy rule), NEUTRAL (20–35%),
     CHOPPY (< 20%), with the hour's 15-min candles as confirmation and the trades taken in that hour."""
     day = ist_date(int(t))
@@ -1168,7 +1273,7 @@ def api_state():
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": hour_boxes(t, rules, tl), "opening": opening_box(t, rules), "first_hour": first_hour_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": (hb := hour_boxes(t, rules, tl)), "day_verdict": day_verdict(t, rules, tl, hb, (fh := first_hour_box(t, rules))), "opening": opening_box(t, rules), "first_hour": fh, "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }

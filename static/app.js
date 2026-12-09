@@ -48,6 +48,7 @@ function renderAction() {
   if (S.gap_note) setHTML("gapnote", "😴 " + esc(S.gap_note));
   renderPulse();
   renderTiles();
+  renderDayVerdict();
   const g = S.guide;
   let btns = "";
   if (g.tone === "signal") {
@@ -307,6 +308,21 @@ function renderTiles() {
   out.push(`<div class="legend">How each hour is judged: how much of its up-and-down swing NIFTY actually kept.
     <b>TRENDY</b> ≥ 35% · <b>NEUTRAL</b> 20–35% · <b>CHOPPY</b> &lt; 20% (9:15–10:30: choppy &lt; 35%, the tested rule).</div>`);
   setHTML("tiles", out.join(""));
+}
+
+// user, 2026-12-09: conclude the day: how was the day, the trades, and 2–3 pointers (final at 15:30)
+function renderDayVerdict() {
+  const D = S.day_verdict;
+  $("dayv").style.display = D ? "" : "none";
+  if (!D) return;
+  const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const li = (xs) => `<ul>${xs.map((x) => `<li>${bold(x)}</li>`).join("")}</ul>`;
+  $("dayv").className = "dayv k-" + D.kind;
+  setHTML("dayv", `<h3><span>${D.final ? "Day summary · final" : "Day so far"}</span><span>${D.final ? "9:15 – 15:30" : "9:15 – " + esc(D.at) + " · final at 15:30"}</span></h3>
+    <div class="dv">${esc(D.verdict)}</div><div class="why">${bold(D.reason)}</div>
+    <div class="sec">How the day went</div>${li(D.story)}
+    <div class="sec">Trades</div>${li(D.trades)}
+    <div class="sec">What went right / wrong</div>${li(D.pointers)}`);
 }
 
 // user, 2026-12-09: the premium pulse is the main live box, 9:15–15:30, refreshed every 2 s, kept apart from the verdict tiles
