@@ -38,3 +38,9 @@ P1 or P3 71% (62/87) — Mon+Tue 27/33 = 82%, Wed–Fri 35/54 = 65%. 80%+ only h
 With the ₹250 cap the fastest strike is ≈ 200 ITM Mon/Tue, 150 Fri, 100 Wed/Thu (NIFTY +24/+20/+30/+33 for +20).
 P1 with a STRONG with-trend candle (body ≥ 30 pts) or P3: 44/64 = 69% (61/71/72% by block), 36 of 60 days.
 Old counter-candle P1 or P3 with 1:1 exits: 64%. P1-strong alone fires once in 60 days.
+
+### User's 5-year experience, tested 2026-12-09 — `experience.py`
+- CHOPPY DAY at 10:30 (net move 9:15→10:30 < 35% of that hour's range → no new trades after 10:30):
+  P1|P3 69% (44/64) → 77% (34/44), losses 19 → 9; thresholds 0.30–0.50 all 74–77%; judging at 10:15 = 69%. ADOPTED.
+- 15-minute confirmation (Supertrend, EMA 9/21, RSI, candle colour, close vs EMA 9): 64–70%, fewer trades → info only.
+- PCR / OI / walls / IV / Greeks / scalp: Groww keeps no OI or IV history, so not testable; applied live as the user's rules.

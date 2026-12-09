@@ -820,6 +820,14 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
     if hm < start:
         return {"tone": "wait", "title": f"Day decided at {bias_at}: first action candle closes {start[0]}:{start[1]:02d}",
                 "lines": [f"Signals on every closed 5-min candle from {start[0]}:{start[1]:02d} to {end[0]}:{end[1]:02d}."]}
+    chop = day_choppy(t, rules)
+    if chop and chop["choppy"] and not any(p["status"] == "open" and not p.get("observed") for p in desk.today_positions(t)):
+        return {"tone": "done", "title": "🌀 CHOPPY DAY: stop trading today",
+                "lines": [f"9:15–{chop['at']}: NIFTY moved only {chop['net']:+.0f} pts inside a {chop['range']:.0f}-pt range "
+                          f"({chop['efficiency']:.0%} of it): no clear up or down trend formed.",
+                          "No new counted trades today (60-day test: skipping these days lifted wins 69% → 77%).",
+                          "The desk keeps watching; setups are paper-tracked, not counted."],
+                "watching": watching_box(t, rules, guard, desk)}
     count_days = sorted({d for x in rules.get("setups", []) if x.get("enabled", True) is not False for d in (x.get("days") or [])})
     if count_days and n.strftime("%a") not in count_days and not dry():
         # only when a setup lists `days` (watch-only on other days); the user chose every day (2026-12-09), so unused now
@@ -849,6 +857,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
     else:
         title = f"Now: ⚪ no clear side: CALL {w['ce']}/{w['total']} · PUT {w['pe']}/{w['total']}"
         lines = ["No trade until one side is clearly stronger."]
+    lines.append(line_15m(t, rules))
     return {"tone": "watch", "title": title, "lines": [x for x in lines if x], "watch": w,
             "foot": f"Checking every 2 s · buy checks {start[0]}:{start[1]:02d}–{end[0]}:{end[1]:02d} on each closed 5-min candle"}
 
@@ -882,6 +891,29 @@ def _rs(x: float) -> str:
 def watching_box(t: float, rules: dict, guard: dict, desk: Desk) -> dict:
     lines, w = still_watching(t, rules, guard, obs_block(desk.today_positions(t, observed=True)))
     return {"title": "👁 Still watching the market (not counted)", "lines": lines, "watch": w}
+
+
+def day_choppy(t: float, rules: dict) -> dict | None:
+    """The 10:30 choppy-day call on today's live candles (None before 10:30 or when switched off)."""
+    c5 = S["candles"].get("5m") or []
+    if not c5 or not rules.get("choppy_day", {}).get("enabled"):
+        return None
+    idx = max((i for i, b in enumerate(c5) if b["t"] + 300 <= t), default=None)
+    if idx is None or ist_date(c5[idx]["t"]) != ist_date(int(t)):
+        return None
+    return Engine(rules).choppy({"5m": Series(c5, rules)}, idx)
+
+
+def line_15m(t: float, rules: dict) -> str:
+    """User's experience: look at the 15-min chart too. Shown for context only (60-day test: as a filter it didn't help)."""
+    c15 = [b for b in (S["candles"].get("15m") or []) if b["t"] + 900 <= t]
+    if len(c15) < 30:
+        return ""
+    s15 = Series(c15, rules)
+    st, e9, i = s15.get("supertrend_dir")[-1], s15.get("ema_9")[-1], len(c15) - 1
+    b = c15[-1]
+    return (f"15-min chart: Supertrend {'↑ up' if st == 1 else '↓ down' if st == -1 else '—'} · close {b['c']:.0f} "
+            f"{'above' if e9 and b['c'] > e9 else 'below'} EMA 9 · last 15-min candle {'green' if b['c'] > b['o'] else 'red'}")
 
 
 def opening_box(t: float, rules: dict) -> dict | None:
@@ -947,7 +979,7 @@ def api_state():
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "opening": opening_box(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "opening": opening_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }

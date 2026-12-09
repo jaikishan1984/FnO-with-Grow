@@ -119,13 +119,21 @@ class Desk:
         lot = (chain or {}).get("lot_size") or guard.get("lot_size", 65)  # Groww's lot size wins
         max_prem = guard.get("max_premium_per_unit_inr")
         opt = ch.pick_strike(chain, s, side, band, {**ccfg, "strike_step": opt_cfg.get("strike_step", 50),
-                             "premium_target_points": ex.get("premium_target_points", 20)}, max_prem)
+                             "premium_target_points": ex.get("premium_target_points", 20),
+                             "iv_band_now": band, "expiry_day": expiry_day}, max_prem)
         if not opt:
             what = ("ATM/ITM" if ccfg.get("strike_pick") == "fastest" else "ITM") if ccfg.get("strike_pick") in ("move", "fastest") else band
             sig.update(status="filtered", filtered_by=[f"R7/R8: no {what} strike within premium limit ₹{max_prem}"])
             return self._push(sig)
         look = bars_5m[-ex.get("swing_lookback", 6):]
         lv = ch.trade_levels(side, s["spot"], s, opt, ex, min(b["l"] for b in look), max(b["h"] for b in look))
+        scalp_pts = (ccfg.get("pcr", {}) or {}).get("scalp_points")
+        if sig["scalp_only"] and scalp_pts and lv.get("target_on") == "premium":
+            # user's experience (2026-12-09): PCR 1.10–1.20 → SCALP: quick ±scalp_points option pts (1:1)
+            e = lv["entry_premium"]
+            lv.update(target_pts=float(scalp_pts), target_premium=round(e + scalp_pts, 2), scalp=True)
+            if lv.get("sl_on") == "premium":
+                lv.update(sl_pts=float(scalp_pts), sl_premium=round(max(e - scalp_pts, 0.05), 2))
         lots = guard.get("default_lots", 1)
         capital = guard.get("capital_inr")
         if capital:
@@ -155,9 +163,9 @@ class Desk:
         if lv["target_capped_by_wall"]:
             warns.append(f"Target capped: OI wall {lv['wall']} is closer than 20 premium pts")
         if sig["scalp_only"]:
-            warns.append("PCR 1.10–1.20: SCALP ONLY (R4)")
+            warns.append(f"PCR 1.10–1.20: SCALP MODE (R4): quick ±{scalp_pts or 20} option pts")
         if expiry_day:
-            warns.append("Expiry day: ATM/ITM only, no holding (R11)")
+            warns.append("Expiry day: ITM only, dangerous day, no holding (R11)")
         blocks = self.check_guardrails(guard, sig, now, at_creation=True)
         warns += [f"Guardrail (advisory): {w}" for w in self.soft]
         sig["warnings"] = warns

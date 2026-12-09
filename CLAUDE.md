@@ -66,3 +66,7 @@ open trades from before adopt it). Strike `chain.strike_pick: fastest`: ATM or I
 deep, premium ≤ ₹250, smallest NIFTY move for +20. P1 candle must be STRONG with the trade (`body` ≥ 30 pts CE / ≤ −30 PE).
 Test: P1 or P3 44/64 = 69%. Capital ₹25,000 (user). Dashboard: 9:15–9:30 result in its own box (`opening`), the box below
 is the live trend only.
+User experience (2026-12-09): CHOPPY DAY at 10:30 (`choppy_day`: 9:15 open→10:30 close < 35% of the first hour's range → no
+counted trades after 10:30, watched only; test 69% → 77%). PCR 1.10–1.20 = scalp ±10 option pts (`chain.pcr.scalp_points`).
+Strike (fastest mode): IV < 15 or expiry day → ITM only, else ATM allowed; Greeks tie-break (delta↑ theta↓ OI↓) among
+strikes within 1 NIFTY pt of the fastest. 15-min chart shown as info only (didn't help as a filter).

@@ -18,6 +18,11 @@ session:                     # user, 2026-12-08: 9:15–9:30 WATCH only (indicat
   no_entry_after: "14:00"    # 2026-12-09: P1/P3 count until 14:00, every day
   observe_until: "15:00"     # user, 2026-12-08: keep WATCHING after 12:15: setups 12:20–15:00 are paper-tracked, not counted
 
+# CHOPPY DAY (user's experience, 2026-12-09): judge 9:15–10:30 (first 15 five-minute candles). If NIFTY's net move
+# (9:15 open → 10:30 close) is under min_efficiency of that hour's high–low range, the day is CHOPPY: no new counted
+# trades after 10:30 (watched only). 60-day test: 69% → 77% (34/44), losses 19 → 9; 0.30–0.50 all give 74–77%.
+choppy_day: {enabled: true, at: "10:30", candles: 15, min_efficiency: 0.35}
+
 # DAY BIAS at 9:30 (user, 2026-12-08): the 10 core strength indicators decide the day's side once, at the
 # 9:30 candle close: GREEN (CALL) when ≥ min_votes agree and lead by ≥ min_gap, RED (PUT) likewise, else neutral.
 # Shown on the dashboard. filter: false = setups may still fire on either side. Tested on 41 days:
@@ -259,6 +264,7 @@ chain:
     call_above: 1.20         #     above 1.20 → CALL only
     no_trade_between: [1.00, 1.10]   # sideways → no trade
     scalp_between: [1.10, 1.20]      # scalping only (flagged on the signal)
+    scalp_points: 10         # user, 2026-12-09: PCR 1.10–1.20 = SCALP MODE, quick +10 / −10 option pts (1:1)
     # 0.80–1.00 is not covered by the sheet → treated as neutral (doesn't block)
   oi_equal_band_pct: 5       # R5  buy the side with LOWER total OI; within 5% = "roughly equal" → no trade
   near_points: 60            # R6  CALL only within 60 pts of support (max Put OI); PUT within 60 of resistance (max Call OI)

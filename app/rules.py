@@ -166,6 +166,31 @@ class Engine:
             cache[key] = {"side": side, "ce": ce, "pe": pe, "total": sc["core_total"], "at": f"{h}:{m:02d}"}
         return cache[key]
 
+    def choppy(self, series: dict[str, Series], entry_idx: int) -> dict | None:
+        """User's experience (2026-12-09), tested on 60 days: judge the first hour 9:15–10:30. If NIFTY's net move
+        (9:15 open → 10:30 close) is under `min_efficiency` of that hour's high–low range, the day is CHOPPY: no new
+        trades after 10:30. (P1|P3 69% → 77%, losses 19 → 9; same result for any threshold 0.30–0.50.)"""
+        cc = self.cfg.get("choppy_day", {})
+        if not cc.get("enabled"):
+            return None
+        etf = self.cfg["entry_timeframe"]
+        c = series[etf].c
+        day = ist_date(c[entry_idx]["t"])
+        first = []
+        for j in range(entry_idx, -1, -1):
+            if ist_date(c[j]["t"]) != day:
+                break
+            first.append(j)
+        first = sorted(first)[: int(cc.get("candles", 15))]
+        if len(first) < int(cc.get("candles", 15)) or first[-1] > entry_idx:
+            return None
+        bars = [c[j] for j in first]
+        net = bars[-1]["c"] - bars[0]["o"]
+        rng = max(b["h"] for b in bars) - min(b["l"] for b in bars)
+        eff = abs(net) / rng if rng else 0.0
+        return {"choppy": eff < float(cc.get("min_efficiency", 0.35)), "efficiency": round(eff, 2), "net": round(net, 1),
+                "range": round(rng, 1), "at": cc.get("at", "10:30")}
+
     def evaluate_at(self, series: dict[str, Series], entry_idx: int, observe: bool = False) -> list[dict]:
         """observe=True (live desk + replay): also evaluate after no_entry_after until session.observe_until; those hits
         carry late=True and are only paper-tracked, never counted (user, 2026-12-08: keep watching to 15:20).
@@ -239,6 +264,13 @@ class Engine:
                 elif s_late:
                     h.update(late=True, watch_why=f"after the {setup.get('until', default_end)} entry window")
                 hits.append(h)
+        ch_ = self.choppy(series, entry_idx) if hits else None
+        if ch_ and ch_["choppy"] and hm > _hhmm(ch_["at"]):
+            if not observe:
+                hits = []
+            for h in hits:  # watch only: paper-tracked, not counted
+                h.update(late=True, watch_why=(f"CHOPPY DAY: NIFTY moved {ch_['net']:+.0f} of a {ch_['range']:.0f}-pt range 9:15–"
+                                               f"{ch_['at']} ({ch_['efficiency']:.0%}, entry window closed)"))
         if cfg.get("strength", {}).get("enabled", True) and "15m" in series:
             sc = strength.score(series, entry_idx, cfg)
             for h in hits:

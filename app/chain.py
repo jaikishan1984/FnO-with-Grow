@@ -140,6 +140,9 @@ def pick_itm_for_move(chain: dict, s: dict, side: str, cfg: dict, gain: float, m
         deep = int(cfg.get("max_itm_points", 200))
         ks = [atm - sgn * step * i for i in range(deep // step + 2)]
         ks = [k for k in ks if k == atm or 0 < sgn * (spot - k) <= deep]
+        # user's experience (2026-12-09): IV < 15 → ITM only; IV 15–20 (or higher) → ATM allowed; expiry day → ITM only
+        if cfg.get("expiry_day") or cfg.get("iv_band_now") == "ITM":
+            ks = [k for k in ks if sgn * (spot - k) > 0]
     else:
         first_itm = atm if sgn * (spot - atm) > 0 else atm - sgn * step  # ATM itself counts if already in the money
         ks = [first_itm - sgn * step * i for i in range(cfg.get("max_itm_strikes", 4))]
@@ -161,6 +164,16 @@ def pick_itm_for_move(chain: dict, s: dict, side: str, cfg: dict, gain: float, m
     ok = [c for c in cands if c["move_needed"] is not None and c["move_needed"] <= lim]
     if fastest:
         best = min(cands, key=lambda c: c["move_needed"] or 1e9)
+        # Greeks tie-break (user, R8): among strikes about as fast (within 1 NIFTY pt), prefer highest |delta|,
+        # lowest |theta|, lowest OI. Never pick a strike because it is cheap.
+        close = [c for c in cands if c["move_needed"] is not None and best["move_needed"] is not None
+                 and c["move_needed"] <= best["move_needed"] + 1.0]
+        if len(close) > 1:
+            def rk(key, rev):
+                order = sorted(close, key=lambda c: abs(c.get(key) or 0), reverse=rev)
+                return {c["strike"]: i for i, c in enumerate(order)}
+            rd, rt, ro = rk("delta", True), rk("theta", False), rk("oi", False)
+            best = min(close, key=lambda c: (rd[c["strike"]] + rt[c["strike"]] + ro[c["strike"]], c["move_needed"]))
     else:
         best = ok[0] if ok else min(cands, key=lambda c: c["move_needed"] or 1e9)
     best = dict(best, abs_delta=abs(best["delta"] or 0.5), abs_theta=abs(best.get("theta") or 0))
