@@ -647,7 +647,8 @@ def day_timeline(t: float) -> dict:
                 "in": _hm(p["opened"]), "out": _hm(p["closed"]) if p["status"] == "closed" else None,
                 "buy": p["entry_premium"], "sell": p.get("exit_premium") if p["status"] == "closed" else p.get("ltp"),
                 "status": p["status"], "reason": p.get("exit_reason"), "pnl_inr": round(p.get("pnl_inr") or 0),
-                "quality": _quality(p).get("label"), **trading.moves(p)}
+                "quality": _quality(p).get("label"), "target": p.get("target_premium"), "stop": p.get("sl_premium"),
+                **trading.moves(p)}
 
     def money(r):  # money put in, charges split like a contract note, net after charges
         r["money_in"] = round(r["buy"] * r["qty"])
@@ -675,6 +676,7 @@ def day_timeline(t: float) -> dict:
                              "in": x["buy_time"], "out": x["sell_time"], "buy": x["buy"], "sell": x["sell"] or x["ltp"],
                              "status": x["status"], "reason": x["reason"], "pnl_inr": round(x["pnl_inr"] or 0),
                              "quality": x.get("quality"), "sig": x.get("sig"),
+                             "target": (x.get("raw") or {}).get("target_premium"), "stop": (x.get("raw") or {}).get("sl_premium"),
                              **{k: x.get(k) for k in ("option_pts", "nifty_in", "nifty_out", "nifty_move")}})
     rows = [money(r) for r in sorted(rows, key=lambda r: r["in"])]
     def tot(rs):
@@ -1086,6 +1088,15 @@ def _add_reviews(tl: dict | None, t: float, hours: list[dict], fh: dict | None) 
             r["review"] = [f"(review unavailable: {type(e).__name__})"]
 
 
+def _find_sig(r: dict, t: float) -> dict | None:
+    """The signal behind a trade row: the live desk's, else the replay's (carried on the row)."""
+    d0 = datetime.fromtimestamp(t, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    t_in = d0 + _mins(r["in"]) * 60
+    return min((x for x in S["desk"].signals if x.get("side") == r["side"]
+                and abs((x.get("close_time") or x.get("created", 0)) - t_in) <= 360),
+               key=lambda x: abs((x.get("close_time") or x.get("created", 0)) - t_in), default=None) or r.get("sig")
+
+
 def trade_review(r: dict, t: float, hours: list[dict], fh: dict | None) -> list[str]:
     """User, 2026-12-09: 2–3 plain pointers per trade for the end-of-day review: why it was taken (or only watched),
     what the market and the premium pulse said at entry, and what happened, with a verdict: a normal loss inside
@@ -1093,8 +1104,7 @@ def trade_review(r: dict, t: float, hours: list[dict], fh: dict | None) -> list[
     side, word = r["side"], ("CALL" if r["side"] == "CE" else "PUT")
     d0 = datetime.fromtimestamp(t, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     t_in = d0 + _mins(r["in"]) * 60
-    sig = min((x for x in S["desk"].signals if x.get("side") == side and abs((x.get("close_time") or x.get("created", 0)) - t_in) <= 360),
-              key=lambda x: abs((x.get("close_time") or x.get("created", 0)) - t_in), default=None) or r.get("sig")
+    sig = _find_sig(r, t)
     out = []
     # 1 · why
     bits = [f"**{_setup_name((sig or {}).get('setup'))}**"]
@@ -1398,6 +1408,35 @@ def api_catchup():
 @app.get("/api/report")
 def api_report():
     return day_report(now())
+
+
+@app.get("/trades", response_class=HTMLResponse)
+def trades_page():
+    return FileResponse(ROOT / "static" / "trades.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/trades")
+def api_trades():
+    """The trade journal page (user, 2026-12-09): every trade today in time order with its full review."""
+    rules, t = load("rules.yaml"), now()
+    tl = day_timeline(t)
+    hb, fh = hour_boxes(t, rules, tl), first_hour_box(t, rules)
+    _add_reviews(tl, t, hb, fh)
+    day = ist_date(int(t))
+    for r in tl["rows"]:
+        sg = _find_sig(r, t) or {}
+        st = sg.get("strength") or {}
+        r["setup"] = _setup_name(sg.get("setup")) if sg else None
+        r["votes"] = {"for": st.get(r["side"]), "total": st.get("total")} if st.get("total") else None
+        r["mins"] = (_mins(r["out"]) - _mins(r["in"])) if r.get("out") else None
+        h = next((x for x in hb if x["from"] <= r["in"] < x["to"] and x["kind"] != "wait"), None)
+        r["hour"] = {"name": f"{h['from']}–{h['to']}", "verdict": h["verdict"]} if h else (
+            {"name": "9:15–10:30", "verdict": fh.get("verdict") or "⏳ forming"} if fh and r["in"] < "10:30" else None)
+        r.pop("sig", None)
+    c5 = [b for b in (S["candles"].get("5m") or []) if ist_date(b["t"]) == day and b["t"] <= t]
+    return {"date": datetime.fromtimestamp(t, IST).strftime("%a, %-d %b %Y"), "at": _hm(t), "rows": tl["rows"],
+            "totals": {k: tl[k] for k in ("all", "taken", "missed", "watched")}, "not_taken": tl.get("not_taken", []),
+            "day_verdict": day_verdict(t, rules, tl, hb, fh), "candles": [{"t": b["t"], "c": b["c"], "h": b["h"], "l": b["l"]} for b in c5]}
 
 
 @app.get("/api/candles")

@@ -216,6 +216,13 @@
   .tcard .nums b{white-space:nowrap}
   .tcard ul{margin:0;padding-left:0;list-style:none;font-size:13.5px;line-height:1.5;color:#e5e5ea}
   .tcard li{margin:4px 0}
+  .jlink{display:flex;align-items:center;gap:14px;text-decoration:none;color:var(--text);background:var(--panel);border-radius:18px;padding:16px 18px;border:1px solid rgba(10,132,255,.35)}
+  .jlink:hover{background:#242426}
+  .jlink>div{flex:1;min-width:0} .jlink>div>b{font-size:18px;display:block}
+  .jlink>div>span{color:var(--mute);font-size:13px;display:block;margin-top:2px}
+  .jlink i{font-style:normal;font-size:30px;color:var(--accent)}
+  .jcount{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .jcount em{font-style:normal;font-size:13px;background:var(--panel2);border-radius:999px;padding:3px 10px}
 </style>
 </head>
 <body>
@@ -250,8 +257,8 @@
   <div id="action" class="action">Loading…</div>
   <div id="watchbox" class="watchbox" style="display:none"></div>
   <div class="score" id="score"></div>
-  <div class="card day"><h2>Every trade today</h2><div class="sub" id="daySub">Taken, watched and missed, each with a short review: why it was taken, what the market said, what happened.</div>
-    <div id="day" class="mute">Loading…</div></div>
+  <a class="jlink" href="/trades"><div><b>Trade journal</b><span>Every trade from 9:15: entry, exit, NIFTY move, premium, and why it was taken, what the market said, what went wrong</span>
+    <div id="day" class="jcount"></div></div><i>›</i></a>
 
   <div class="sect">Charts</div>
   <div class="charts">
@@ -288,6 +295,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261209u"></script>
+<script src="/static/app.js?v=20261209v"></script>
 </body>
 </html>

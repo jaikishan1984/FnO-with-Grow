@@ -145,45 +145,13 @@ function renderGlitches() {
     `<div class="faint" style="margin-top:8px">While a glitch lasts the desk retries every few seconds; failed candle history is replaced by candles built from live prices.</div>`);
 }
 
-function renderDay() {
+function renderDay() {   // page 1 shows only the counts; the full trade cards live on /trades (user, 2026-12-09)
   const T = S.timeline;
   if (!T) return;
-  const stat = (k, title, x, note) => `<div class="stat"><small><i class="dot k-${k}"></i>${title}</small>
-      <b class="${x.net > 0 ? "pos" : x.net < 0 ? "neg" : ""}">${inr(x.net, true)}</b>
-      <span>${x.trades} trade${x.trades === 1 ? "" : "s"} · ${x.wins} won · ${x.losses} lost${x.open ? ` · ${x.open} open ${inr(x.open_pnl, true)}` : ""}${note ? " · " + note : ""}</span>
-      <div class="money"><div><small>Money needed</small>${inr(x.money_max)}</div><div><small>Charges</small>${inr(-x.charges.total)}</div>
-        <div><small>Net after charges</small><b class="${x.net_after > 0 ? "pos" : x.net_after < 0 ? "neg" : ""}">${inr(x.net_after, true)}</b></div></div></div>`;
-  const stats = `<div class="stats">${stat("all", "Whole day · all signals", T.all)}${stat("taken", "Taken · counted", T.taken)}
-      ${stat("missed", "Missed · not taken", T.missed, T.live_since ? "desk on since " + T.live_since : "")}${stat("watched", "Watch only · not counted", T.watched)}</div>`;
-  const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
-  const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
-  const cards = T.rows.slice().reverse().map((r) => {   // newest first
-    const live = r.status === "open";
-    let [kl, kc] = KIND[r.kind];
-    if (r.kind === "missed" && r.why) kl = "Missed · " + r.why;
-    const qb = r.quality ? `<span class="qb q-${r.quality}">${r.quality === "STRONG" ? "💪 STRONG" : r.quality === "WEAK" ? "⚠️ WEAK" : "NORMAL"}</span>` : "";
-    const res = live ? `<span class="eye"><i>👁</i>LIVE</span>`
-      : `<span class="res ${r.pnl_inr > 0 ? "ok" : "no"}">${r.pnl_inr > 0 ? "✓ " : "✗ "}${esc((r.reason || "").replace(/ \(.*/, "") || "closed")}</span>`;
-    const op = r.option_pts == null ? "—" : `<b class="${cls(r.option_pts)}">${r.option_pts >= 0 ? "+" : ""}${fmt(r.option_pts, 1)}</b>`;
-    const nm = r.nifty_move == null ? "—" : `<b class="${cls(r.nifty_move)}">${r.nifty_move >= 0 ? "+" : ""}${Math.round(r.nifty_move)}</b>`;
-    return `<div class="tcard ${r.kind}${live ? " live" : ""}">
-      <div class="th"><span class="badge ${kc}">${kl}</span>${qb}<span class="pl ${cls(r.pnl_inr)}">${inr(r.pnl_inr, true)}</span></div>
-      <div class="th" style="margin-top:6px"><span class="tt"><span class="side s-${r.side}">${r.side === "CE" ? "CALL" : "PUT"}</span>
-        ${esc(r.contract.replace(/^NIFTY \d+ \w+ /, ""))} · ${r.in} → ${r.out || "now"}</span><span style="margin-left:auto">${res}</span></div>
-      <div class="nums"><div><small>Buy → Sell</small><b>₹${fmt(r.buy)} → ₹${fmt(r.sell)}</b></div><div><small>Option pts</small>${op}</div>
-        <div><small>NIFTY moved</small>${nm}</div><div title="${chTip(r.charges)}"><small>Net after charges</small><b class="${cls(r.net_inr)}">${inr(r.net_inr, true)}</b></div></div>
-      <ul>${(r.review || []).map((x) => `<li>${bold(x)}</li>`).join("")}</ul></div>`;
-  }).join("");
-  const table = T.rows.length
-    ? `<div class="tcards">${cards}</div>` + chargesTable(T)
-    : `<div class="empty">No setup has passed all your rules yet today.${T.replay_note ? "<br>" + esc(T.replay_note) : ""}</div>`;
-  const skipped = (T.not_taken || []).map((x) => `<div class="faint">${x.time} ${x.side === "CE" ? "CALL" : "PUT"}: ${esc(x.status)}: ${esc(x.why)}</div>`).join("");
-  setHTML("day", stats + table +
-    `<div class="legend"><span><i class="dot k-taken"></i>Taken: the desk was on, counts in today's P&amp;L</span>
-      <span><i class="dot k-missed"></i>Missed: your rules signalled it but the desk didn't take it (desk off, or rules changed during the day)</span>
-      <span><i class="dot k-watched"></i>Watch only (after 14:00, ₹ day stop or Stop button): tracked to learn from, not counted</span><span>👁 LIVE: running now</span></div>` +
-    (skipped ? `<details style="margin-top:10px" ${OPEN.skip ? "open" : ""} ontoggle="OPEN.skip=this.open"><summary class="faint">Setups not traded (${T.not_taken.length})</summary>${skipped}</details>` : "") +
-    (T.assumptions.length ? `<details style="margin-top:6px" ${OPEN.how ? "open" : ""} ontoggle="OPEN.how=this.open"><summary class="faint">How missed trades are calculated</summary>${T.assumptions.map((x) => `<div class="faint">• ${esc(x)}</div>`).join("")}</details>` : ""));
+  const c = (dot, n, x) => x.trades ? `<em><i class="dot k-${dot}"></i> ${n} ${x.trades} · ${x.wins}✓ ${x.losses}✗ · <b class="${x.net > 0 ? "pos" : x.net < 0 ? "neg" : ""}">${inr(x.net, true)}</b></em>` : "";
+  const live = T.rows.some((r) => r.status === "open");
+  setHTML("day", (c("taken", "Counted", T.taken) + c("watched", "Watched", T.watched) + c("missed", "Missed", T.missed)
+    + (live ? `<em style="color:#64aaff">● a trade is running</em>` : "")) || `<em>No trades yet today</em>`);
 }
 
 

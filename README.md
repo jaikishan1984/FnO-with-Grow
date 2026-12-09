@@ -109,7 +109,8 @@ The page reads top to bottom: **Today so far → Hour by hour → Premium pulse 
   TRENDY ≥ 35%, NEUTRAL 20–35%, CHOPPY < 20%.
 - **Main box:** what the desk is doing now (watching, signal, in a trade with its STRONG/NORMAL/WEAK label, day done).
 - **Stat boxes:** CALL/PUT signals, trades taken, missed, won, lost, profit, loss, net P&L.
-- **Trade cards:** every trade today (newest first) with a 3-line review: why it was taken or only watched, what the market
+- **Trade journal** (link on the main page, http://localhost:8000/trades): every trade today from 9:15, oldest first,
+  with entry and exit, premium, NIFTY move, a small NIFTY chart around the trade, and a 3-line review: why it was taken or only watched, what the market
   and the pulse said, and what happened (a normal loss inside the rules, or which warning signs were there). 👁 = running now.
 - **Charts:** NIFTY 5-minute and 15-minute. (Data health, how-to and indicator details are hidden for now.)
 
