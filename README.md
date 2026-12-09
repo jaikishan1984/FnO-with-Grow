@@ -14,24 +14,36 @@ Data comes only from **Groww's official MCP server** (you log in with your own G
 
 ## What it does
 
-- **9:15–9:30 · Watch:** indicators collect data; no signals.
-- **9:30 · Day side:** shows the day's bias, 🟢 GREEN (CALL side) or 🔴 RED (PUT side), from a 10-indicator strength meter.
-- **9:35–12:15 · Action:** checks the rules on every closed 5-minute candle. When all pass it shows **SIGNAL: BUY …**
-  with the ITM strike, entry, target and stop, and (in auto paper mode) takes the trade itself.
-- **12:15–15:00 · Keep watching:** later setups are paper-tracked as *observed* (shown dimmed, not counted).
+- **9:15–9:30 · Opening:** first tile shows the 9:15–9:30 result (🟢 GREEN / 🔴 RED / ⚪ NEUTRAL) from a 10-indicator meter.
+- **9:30–10:30 · First hour:** second tile, verdict at 10:30: 📈 TRENDY GREEN / 📉 TRENDY RED / 🌀 CHOPPY.
+  A **choppy day** (NIFTY kept < 35% of its 9:15–10:30 swing) means no new counted trades after 10:30.
+- **Every hour to 14:30:** one small tile per hour (10:30–11:30 … 13:30–14:30), each with a one-line reason
+  and that hour's trades, or why there was no signal.
+- **Premium pulse (9:15–15:30, every 2 s):** the 3 nearest ITM CALLs and PUTs vs NIFTY, judged separately over
+  1, 5 and 15 minutes. ALL GREEN / ALL RED only when all three agree. Information only (not backtested yet).
+- **9:35–14:00 · Action:** checks the rules on every closed 5-minute candle. When all pass, the desk shows the trade
+  (strike, entry, target, stop) and, in auto paper mode, takes it. Each trade is labelled **💪 STRONG / NORMAL / ⚠️ WEAK**
+  from how trending the last hour and the whole day were.
+- **After 14:00 · Keep watching:** later setups are paper-tracked as *watch only* (dimmed, not counted).
 - **15:20 · Square-off:** any open trade is closed; a day report is written to `data/reports/<date>.md`.
-- **Day table:** one table of every trade the rules produced today — taken, **missed** (desk was off), and observed —
-  with option points, how far NIFTY moved, money needed, Groww charges (brokerage, STT, exchange, SEBI, stamp, GST) and net P&L.
+- **Day table:** every trade today — taken, **missed** (desk was off) and watch-only — with option points, NIFTY move,
+  money needed, Groww charges and net P&L.
 - **Hard day stops:** −₹2,500 or +₹2,500 for the day → no more counted trades (the desk keeps watching).
-- **Stop trading today** button (kill switch) ↔ **Start trading again**.
-- **Expiry-day banner** on NIFTY weekly expiry (Tuesday), and a **Groww data health** card listing any data glitches.
+- **Stop trading today** button (kill switch) ↔ **Start trading again**. **Expiry-day banner** on Tuesdays.
 
 ### The trading rules (summary)
-- Setups: **A** trend pullback, **B** opening-range breakout, **C** strong-trend pullback (9 EMA vs 15 EMA, RSI, ORB, etc.).
-- **Room rule:** NIFTY must have ≥ 100 points of room left today (based on the 10-day average range).
-- **Strike:** ITM only — the nearest ITM strike whose +20 premium needs ≤ 28 NIFTY points (Black-Scholes, live IV).
-- **Exit:** target **+20 option points**, stop **NIFTY −25 points**, square-off 15:20.
-- **Size:** 1 lot (65 qty). All of this is editable in `config/rules.yaml` and `config/guardrails.yaml`.
+Tested on 60 days of Groww data (`research/README.md`): about **85% of trades reached +20 option points before −20**
+(29 of 34; earlier rule sets 69–77%). Past results don't guarantee future ones.
+- **Setups:** **P1** strong dip in a trend (RSI, MACD, candle body ≥ 30 pts) and **P3** calm pullback (Supertrend, 9 EMA).
+- **Room rule:** NIFTY needs room for the move (today's range vs the 10-day average).
+- **Choppy day:** judged at 10:30 (see above).
+- **Price action:** the entry candle must close strong (top 70% of its range, bottom for a PUT) and its last
+  3 one-minute candles must move with the trade; otherwise the setup is watch only.
+- **Option chain:** PCR, Call vs Put OI, OI walls; PCR 1.10–1.20 = scalp ±10 option points.
+- **Strike:** ATM or ITM (never OTM), up to 200 points deep, premium ≤ ₹250, the one that reaches +20 fastest.
+  ITM only when IV < 15 or on expiry day; Greeks (higher delta, lower theta, lower OI) break ties.
+- **Exit:** target **+20 option points**, stop **−20 option points** (1:1), square-off 15:20.
+- **Size:** 1 lot (65 qty), capital ₹25,000. Editable in `config/rules.yaml` and `config/guardrails.yaml`.
 
 ---
 
@@ -88,11 +100,13 @@ Data comes only from **Groww's official MCP server** (you log in with your own G
 
 ### Reading the screen
 - **Top bar:** NIFTY price, date, time, data status, Stop trading button. A red **EXPIRY DAY** banner on expiry day.
-- **Guide box:** what the desk is doing now (watching, day side, SIGNAL, in a trade, day done).
-- **Watch box:** after a day stop, what the next setup would be and how close the indicators are.
-- **Tiles:** CALL/PUT signals, trades taken, missed, won, lost, profit, loss, net P&L.
-- **Day table:** every trade today. 👁 flashing = trade running now; dimmed = observed only; highlighted = missed.
-- **Groww data health:** any failed or slow Groww calls today.
+- **Premium pulse (big glowing box):** 1 / 5 / 15-minute verdicts for the ITM CALL and PUT premiums, and the overall verdict.
+- **Verdict tiles:** 9:15–9:30, 9:15–10:30, then one per hour to 14:30. Rule: how much of its swing NIFTY kept —
+  TRENDY ≥ 35%, NEUTRAL 20–35%, CHOPPY < 20%.
+- **Main box:** what the desk is doing now (watching, signal, in a trade with its STRONG/NORMAL/WEAK label, day done).
+- **Stat boxes:** CALL/PUT signals, trades taken, missed, won, lost, profit, loss, net P&L.
+- **Day table:** every trade today. 👁 flashing = running now; dimmed = watch only; highlighted = missed.
+- **Charts:** NIFTY 5-minute and 15-minute. (Data health, how-to and indicator details are hidden for now.)
 
 ---
 
@@ -126,7 +140,9 @@ Data comes only from **Groww's official MCP server** (you log in with your own G
 | `app/main.py` | Web server and the background loop (checks every few seconds) |
 | `app/groww_oauth.py`, `app/mcp_client.py` | Groww login (OAuth) and Groww MCP client |
 | `app/groww_data.py` | Groww data (candles, option chain, greeks, prices) plus a practice mock |
-| `app/rules.py`, `app/indicators.py`, `app/strength.py` | Rules engine, indicators, strength meter |
+| `app/rules.py`, `app/indicators.py`, `app/strength.py` | Rules engine (incl. choppy day, price action), indicators, strength meter |
+| `app/context.py` | STRONG / NORMAL / WEAK trade label |
+| `app/pulse.py` | Premium pulse (ITM CALL/PUT premiums, every 2 s; samples saved in `data/pulse/`) |
 | `app/chain.py`, `app/trading.py` | Option-chain rules, strike pick, signals, paper trades, journal |
 | `app/catchup.py` | Replays the day from 9:15 (missed trades) |
 | `app/charges.py` | Per-trade charges |
