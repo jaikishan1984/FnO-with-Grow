@@ -227,7 +227,10 @@ function renderDetails() {
 }
 
 async function refresh() {
-  try { S = await (await fetch("/api/state")).json(); } catch { $("feed").textContent = "desk offline"; $("feed").className = "pill bad"; return false; }
+  let r;
+  try { r = await fetch("/api/state"); } catch { $("feed").textContent = "desk offline"; $("feed").className = "pill bad"; return false; }
+  if (!r.ok) { $("feed").textContent = "desk error · retrying"; $("feed").className = "pill bad"; return false; }  // not a Groww login problem
+  try { S = await r.json(); } catch { $("feed").textContent = "desk error · retrying"; $("feed").className = "pill bad"; return false; }
   $("price").textContent = fmt(S.spot);
   $("clock").textContent = new Date((S.now + IST) * 1000).toISOString().slice(11, 16) + " IST";
   if (S.day) { $("date").textContent = S.day.label; $("expiry").style.display = S.day.expiry_day ? "" : "none"; }

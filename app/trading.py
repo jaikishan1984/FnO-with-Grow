@@ -275,7 +275,7 @@ class Desk:
         ltp_by_sym = {}
         for r in (chain or {}).get("rows", []):
             for side in ("CE", "PE"):
-                if r[side]["symbol"]:
+                if r[side]["symbol"] and r[side].get("ltp") is not None:  # a missing price must not wipe the last good one
                     ltp_by_sym[r[side]["symbol"]] = r[side]["ltp"]
         closed = [b for b in bars_5m if b["t"] + 300 <= now]
         ex = {**rules.get("exits", {}), "square_off": guard.get("square_off_at", "15:20")}
@@ -288,7 +288,7 @@ class Desk:
                 # user, 2026-12-09: stops are in OPTION points now; trades opened under the old NIFTY stop adopt it
                 p["sl_on"] = "premium"
                 p["sl_premium"] = round(max(p["entry_premium"] - float(ex.get("premium_sl_points", 20)), 0.05), 2)
-            ltp = ltp_by_sym.get(p["trading_symbol"], p["ltp"])
+            ltp = ltp_by_sym.get(p["trading_symbol"]) or p.get("ltp") or p["entry_premium"]
             p["ltp"] = ltp
             p["pnl_pts"] = round(ltp - p["entry_premium"], 2)
             p["pnl_inr"] = round(p["pnl_pts"] * p["qty"], 0)

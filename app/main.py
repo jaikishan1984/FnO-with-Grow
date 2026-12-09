@@ -815,6 +815,10 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "warnings": pend.get("warnings", []), "quality": pend.get("quality")}
     op = next((p for p in desk.positions if p["status"] == "open"), None)
     if op:
+        if op.get("ltp") is None:  # price briefly missing from Groww: show the entry, never crash the page
+            op.update(ltp=op["entry_premium"], pnl_pts=0.0, pnl_inr=0.0)
+        op["pnl_pts"] = op.get("pnl_pts") or 0.0
+        op["pnl_inr"] = op.get("pnl_inr") or 0.0
         sign = "+" if op["pnl_pts"] >= 0 else ""
         who = "AUTO PAPER TRADE" if op.get("auto") else ("PAPER TRADE" if op["kind"] == "paper" else "IN TRADE")
         return {"tone": "trade", "title": f"{who}: BOUGHT {op['contract']}",
