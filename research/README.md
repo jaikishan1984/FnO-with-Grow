@@ -14,3 +14,22 @@ Index points only; the option-chain rules can't be replayed (Groww keeps no OI h
 
 Update 2026-12-08 (user): MACD and futures volume made `optional: true` (shown, never block). Same 41 days:
 31 trades, 25 hit +20 before −25 (81%), net +350 NIFTY pts (was 22 trades, 86%, +305 with MACD required).
+
+## 2026-12-09: 60-day search for an 80%+ rule (user goal: 8 of 10 trades win, +20 option pts)
+Data: Groww 5m index, 10 Sep – 9 Dec 2026 (60 days; Groww keeps only 90 calendar days of 5m), futures from 30 Sep.
+Entries 09:20–15:00 on 5m closes, one trade at a time, max 3/day, room ≥ 100 always on. Scripts: `pull90.py`,
+`feat90.py` (≈30 indicators per candle, oriented per side), `search90.py` (train 40 / test 20: overfits, 90% → 40%),
+`robust90.py` (must hold in each of 3 blocks of 20 days), `compare90.py`.
+- Random entry: 46% reach NIFTY +28 before −25.
+- Current desk rules on these 60 days: +28 before −25 69% (40/58), +20 before −25 76%.
+- Best rules that hold in every 20-day block: +28 before −25 ≈ 70–77%; +20 before −25 ≈ 78–83%.
+  P1 trend dip (RSI ≥ 63 / ≤ 37 but falling, MACD not stretched, counter candle): 77% / 83%, 35 trades.
+  P2 morning volume push (9:30–11:00, futures volume ≥ 1.5×): 71% / 81%, 63 trades (needs a side filter).
+  P3 pullback + Supertrend + small candle: 73% / 78%, 67 trades, best net points.
+  P4 strong trend near EMA 9: 69% / 81%, 48 trades.
+- Conclusion: 80%+ is robust only when the win is NIFTY +20 (not +28) before −25.
+
+### Strike ≤ 200 pts ITM (user, 2026-12-09) — `itm200.py`
++20 option pts at 200 ITM (Black-Scholes, IV 14%) needs NIFTY ≈ +29 Wed/Thu, +28 Fri, +24 Mon, +20 Tue (expiry).
+With that day-specific target vs NIFTY −25: current rules 66% (37/56); P1 74% (26/35); P3 72% (49/68);
+P1 or P3 71% (62/87) — Mon+Tue 27/33 = 82%, Wed–Fri 35/54 = 65%. 80%+ only holds on Monday/expiry Tuesday.

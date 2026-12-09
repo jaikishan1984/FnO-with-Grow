@@ -25,7 +25,7 @@ OPS = {
 }
 UNARY = {"rising", "falling"}
 OPERAND = re.compile(r"^(close|open|high|low|supertrend_dir|prev_day_high|prev_day_low|orb_high|orb_low|opening_signal"
-                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down"
+                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down|rsi_chg|macd_atr|range_atr"
                      r"|(ema|rsi|atr)_(\d+))$")
 TFS = {**TF_SECONDS, "fut5m": 300}  # fut5m = NIFTY futures 5m candles (have volume → VWAP)
 
@@ -68,6 +68,13 @@ class Series:
         elif name in ("cpr_tc", "cpr_bc", "pivot"):
             self._cache.update(cpr(c))
             return self._cache[name]
+        elif name == "rsi_chg":  # RSI 14 change over the last 2 candles (research 2026-12-09: "RSI strong but cooling")
+            r = self.get("rsi_14")
+            s = [r[i] - r[i - 2] if i >= 2 and r[i] is not None and r[i - 2] is not None else None for i in range(len(r))]
+        elif name == "macd_atr":  # MACD histogram in ATRs (comparable across volatile and quiet days)
+            s = [m / a if m is not None and a else None for m, a in zip(self.get("macd_hist"), self.get("atr_14"))]
+        elif name == "range_atr":  # this candle's high − low in ATRs (small = calm candle)
+            s = [(b["h"] - b["l"]) / a if a else None for b, a in zip(c, self.get("atr_14"))]
         elif name == "vwap":
             s = vwap(c)
         elif name == "vol_ratio":
@@ -170,9 +177,14 @@ class Engine:
         hm = (close_time.hour, close_time.minute)
         if hm < _hhmm(sess.get("no_entry_before", "09:15")):
             return []
-        late = hm > _hhmm(sess.get("no_entry_after", "15:00"))
+        default_end = sess.get("no_entry_after", "15:00")
+        # a setup may count until its own `until` (e.g. "14:00"); after that it is only watched (observe=True)
+        last_end = max([_hhmm(default_end)] + [_hhmm(s["until"]) for s in cfg.get("setups", [])
+                                               if s.get("until") and s.get("enabled", True) is not False])
+        late = hm > last_end
         if late and not (observe and hm <= _hhmm(sess.get("observe_until", "15:00"))):
             return []
+        wd = close_time.strftime("%a")  # Mon, Tue …
         hits = []
         bias = self.day_bias(series, entry_idx)
         only = bias["side"] if bias and cfg.get("day_bias", {}).get("filter") else None
@@ -208,10 +220,23 @@ class Engine:
                 if not passed and not opt:
                     ok = False
             if ok:
+                # counted only on the setup's `days` and up to its `until`; otherwise WATCH ONLY (paper-tracked, not counted)
+                s_late = hm > _hhmm(setup.get("until", default_end))
+                s_off_day = bool(setup.get("days")) and wd not in setup["days"]
+                if (s_late or s_off_day) and not observe:
+                    continue
+                if (s_late or late) and not (hm <= _hhmm(sess.get("observe_until", "15:00"))):
+                    continue
                 sl, tgt = levels(series[etf].c, entry_idx, setup["side"], cfg.get("exits", {}))
-                hits.append({"setup": setup["id"], "side": setup["side"], "bar_time": bar["t"],
-                             "close_time": t_end, "spot": bar["c"], "index_sl": sl, "index_target": tgt,
-                             "conditions": details})
+                h = {"setup": setup["id"], "side": setup["side"], "bar_time": bar["t"],
+                     "close_time": t_end, "spot": bar["c"], "index_sl": sl, "index_target": tgt,
+                     "conditions": details}
+                if s_off_day:
+                    h.update(late=True, watch_why=f"outside the entry window ({wd}: this setup counts only on "
+                                                  f"{'/'.join(setup['days'])}, watch only)")
+                elif s_late:
+                    h.update(late=True, watch_why=f"after the {setup.get('until', default_end)} entry window")
+                hits.append(h)
         if cfg.get("strength", {}).get("enabled", True) and "15m" in series:
             sc = strength.score(series, entry_idx, cfg)
             for h in hits:
@@ -227,6 +252,7 @@ class Engine:
         if late:
             for h in hits:
                 h["late"] = True
+                h.setdefault("watch_why", f"after the {datetime.fromtimestamp(0).replace(hour=last_end[0], minute=last_end[1]).strftime('%H:%M')} entry window")
         return hits
 
     @staticmethod

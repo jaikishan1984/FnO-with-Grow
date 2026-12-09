@@ -164,7 +164,7 @@ class Desk:
         if lots == 0:
             blocks.append(sig["capital_note"])
         if hit.get("late"):  # never a counted trade; paper auto mode still tracks it as observed
-            blocks = blocks + ["after the 12:15 entry window"]
+            blocks = blocks + [hit.get("watch_why") or "after the 12:15 entry window"]
         day_only = blocks and all("daily loss limit" in x or "daily profit target" in x or "kill switch" in x
                                   or "entry window" in x for x in blocks)
         if day_only and guard.get("mode") == "paper" and guard.get("auto_trade") and guard.get("observe_after_stop", True):

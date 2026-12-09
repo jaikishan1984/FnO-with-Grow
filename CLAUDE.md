@@ -56,3 +56,7 @@ first signals reached NIFTY +28 before −25 on 41 days). Strike: ITM only (`cha
 whose +20 needs ≤ 28 NIFTY pts (Black-Scholes, live IV). Day stops ±₹2,500 are HARD even in advisory mode. Trades show
 option pts + NIFTY move. Paper trades/signals are restored from `data/journal.jsonl` on restart.
 After the ±₹2,500 day stop the desk keeps paper-tracking signals as `observed` (shown dimmed, NOT counted in the day's P&L).
+Rules v4 (2026-12-09, user: "8 of 10 must win, +20 option pts, strike ≤ 200 ITM; whatever works best"): 60-day Groww
+research (`research/README.md`) → setups P1 trend dip + P3 calm pullback, COUNTED only Mon/Tue (setup `days`), entries
+09:35–14:00 (`until`), 27/33 = 82%. Wed–Fri the same setups are watch only (65%), paper-tracked as observed. A/B/C kept, off.
+New operands rsi_chg, macd_atr, range_atr. At 200 ITM +20 option pts needs NIFTY ≈ +29 Wed/Thu, +28 Fri, +24 Mon, +20 Tue.

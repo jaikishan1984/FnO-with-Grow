@@ -111,7 +111,7 @@ const CH = [["brokerage", "Brokerage (Groww, ₹20 × 2 orders)"], ["stt", "STT 
   ["gst", "GST (18%)"], ["stamp", "Stamp duty (buy)"], ["sebi", "SEBI turnover fee"], ["ipft", "IPFT (NSE)"]];
 const chTip = (c) => CH.map(([k, n]) => `${n}: ₹${fmt(c[k])}`).join("\n") + `\nTotal: ₹${fmt(c.total)}`;
 function chargesTable(T) {
-  const cols = [["taken", "Taken"], ["missed", "Missed"], ["watched", "After stop"], ["all", "Whole day"]].filter(([k]) => T[k].trades);
+  const cols = [["taken", "Taken"], ["missed", "Missed"], ["watched", "Watch only"], ["all", "Whole day"]].filter(([k]) => T[k].trades);
   if (!cols.length) return "";
   const head = cols.map(([, n]) => `<th>${n}</th>`).join("");
   const body = CH.map(([k, n]) => `<tr><td>${n}</td>${cols.map(([c]) => `<td>₹${fmt(T[c].charges[k])}</td>`).join("")}</tr>`).join("");
@@ -126,7 +126,7 @@ function chargesTable(T) {
     ${line("<b>Net after charges</b>", (x) => `<b class="${x.net_after >= 0 ? "pos" : "neg"}">${inr(x.net_after, true)}</b>`, "sum")}
   </table><div class="faint" style="margin-top:6px">Charges are estimates from config/charges.yaml (₹20/order brokerage, STT 0.1% on sell, NSE 0.03503%, SEBI, IPFT, stamp 0.003% on buy, GST 18%). Check one Groww contract note and edit the file if they differ. Open trades are priced as if sold now.</div></details>`;
 }
-const KIND = { taken: ["Taken", "b-taken"], missed: ["Missed · desk off", "b-missed"], watched: ["After stop · not counted", "b-watched"] };
+const KIND = { taken: ["Taken", "b-taken"], missed: ["Missed · desk off", "b-missed"], watched: ["Watch only · not counted", "b-watched"] };
 function renderGlitches() {
   const G = S.glitches || [];
   const open = G.filter((g) => g.open).length;
@@ -147,7 +147,7 @@ function renderDay() {
       <div class="money"><div><small>Money needed</small>${inr(x.money_max)}</div><div><small>Charges</small>${inr(-x.charges.total)}</div>
         <div><small>Net after charges</small><b class="${x.net_after > 0 ? "pos" : x.net_after < 0 ? "neg" : ""}">${inr(x.net_after, true)}</b></div></div></div>`;
   const stats = `<div class="stats">${stat("all", "Whole day · all signals", T.all)}${stat("taken", "Taken · counted", T.taken)}
-      ${stat("missed", "Missed · not taken", T.missed, T.live_since ? "desk on since " + T.live_since : "")}${stat("watched", "After stop · not counted", T.watched)}</div>`;
+      ${stat("missed", "Missed · not taken", T.missed, T.live_since ? "desk on since " + T.live_since : "")}${stat("watched", "Watch only · not counted", T.watched)}</div>`;
   const rows = T.rows.map((r) => {
     const live = r.status === "open";
     let [kl, kc] = KIND[r.kind];
@@ -176,7 +176,7 @@ function renderDay() {
   setHTML("day", stats + table +
     `<div class="legend"><span><i class="dot k-taken"></i>Taken: the desk was on, counts in today's P&amp;L</span>
       <span><i class="dot k-missed"></i>Missed: your rules signalled it but the desk didn't take it (desk off, or rules changed during the day)</span>
-      <span><i class="dot k-watched"></i>After stop (₹ day stop or Stop button): tracked to learn from, not counted</span><span>👁 LIVE: running now</span></div>` +
+      <span><i class="dot k-watched"></i>Watch only (Wed–Fri, after 14:00, ₹ day stop or Stop button): tracked to learn from, not counted</span><span>👁 LIVE: running now</span></div>` +
     (skipped ? `<details style="margin-top:10px" ${OPEN.skip ? "open" : ""} ontoggle="OPEN.skip=this.open"><summary class="faint">Setups not traded (${T.not_taken.length})</summary>${skipped}</details>` : "") +
     (T.assumptions.length ? `<details style="margin-top:6px" ${OPEN.how ? "open" : ""} ontoggle="OPEN.how=this.open"><summary class="faint">How missed trades are calculated</summary>${T.assumptions.map((x) => `<div class="faint">• ${esc(x)}</div>`).join("")}</details>` : ""));
 }

@@ -9,13 +9,13 @@
 # Ops:      gt | lt | gte | lte | cross_above | cross_below | rising | falling  (rising/falling need no b)
 # Every condition names its timeframe (5m or 15m). Evaluated on CLOSED candles only.
 # ─────────────────────────────────────────────────────────────────────────────
-name: tested-trend-v3
+name: tested-mon-tue-v4   # 2026-12-09: P1 trend dip + P3 calm pullback, counted Mon/Tue
 underlying: NIFTY
 entry_timeframe: 5m          # R13: trade is placed on the 5-min; 15-min gives context
 
 session:                     # user, 2026-12-08: 9:15–9:30 WATCH only (indicators collect data from 9:15, no signals);
   no_entry_before: "09:35"   # 9:30 day decision; ACTION from 9:30 = signals on every closed 5-min candle (9:35, 9:40 …)
-  no_entry_after: "12:15"    # none by then = no-trade day
+  no_entry_after: "14:00"    # 2026-12-09: P1/P3 count until 14:00 (Mon/Tue only, see setups `days`)
   observe_until: "15:00"     # user, 2026-12-08: keep WATCHING after 12:15: setups 12:20–15:00 are paper-tracked, not counted
 
 # DAY BIAS at 9:30 (user, 2026-12-08): the 10 core strength indicators decide the day's side once, at the
@@ -50,8 +50,67 @@ supertrend: {period: 10, multiplier: 3}
 # Small sample, picked from many combinations: expect the live hit rate to be LOWER. Paper-trade before trusting it.
 # `optional: true` (user, 2026-12-08): MACD and volume are shown but never block an entry; every other condition must pass.
 setups:
+  # ── 2026-12-09 RESEARCH (user: "8 of 10 trades must win, +20 option points, strike at most 200 ITM") ─────────────
+  # 60 Groww days (10 Sep – 9 Dec 2026, all 5m; Groww keeps 90 calendar days). Entries 09:35–14:00 on 5m closes,
+  # one trade at a time. A win = +20 OPTION pts at a ≤200-ITM strike before NIFTY −25. At 200 ITM that needs NIFTY
+  # ≈ +29 Wed/Thu, +28 Fri, +24 Mon, +20 Tue (expiry). Rules had to hold in each of three 20-day blocks.
+  #   P1 or P3 on Mon + Tue: 27/33 = 82% (blocks 6/9, 10/12, 11/12).  Same rules Wed–Fri: 35/54 = 65% → WATCH ONLY.
+  #   Old A/B/C (kept below, off): 66% all days.  Option-chain rules R4–R8 also apply live (not in the test).
+  # `days`: counted only on these days; other days = watch only (paper-tracked, not counted). `until`: last counted entry.
+  # Scripts and numbers: research/README.md, research/itm200.py.
+
+  # P1 TREND DIP: strong RSI that has started to cool, MACD not stretched, and this candle is a counter candle
+  # (red in an uptrend / green in a downtrend): buy the dip of a strong move.
+  - id: trend_dip_ce
+    side: CE
+    days: [Mon, Tue]
+    until: "14:00"
+    all:
+      - {tf: 5m, op: gte, a: room_up, b: 100}        # golden rule: NIFTY can still run ≥100 pts today
+      - {tf: 5m, op: gte, a: rsi_14,  b: 62.98}      # strong up momentum …
+      - {tf: 5m, op: lte, a: rsi_chg, b: -1.45}      # … that is cooling (RSI down ≥1.45 over 2 candles)
+      - {tf: 5m, op: lte, a: macd_atr, b: 0.21}      # MACD histogram not stretched (≤ 0.21 ATR)
+      - {tf: 5m, op: lte, a: close,   b: open}       # this candle is red/flat: the dip
+
+  - id: trend_dip_pe
+    side: PE
+    days: [Mon, Tue]
+    until: "14:00"
+    all:
+      - {tf: 5m, op: gte, a: room_down, b: 100}
+      - {tf: 5m, op: lte, a: rsi_14,  b: 37.02}
+      - {tf: 5m, op: gte, a: rsi_chg, b: 1.45}
+      - {tf: 5m, op: gte, a: macd_atr, b: -0.21}
+      - {tf: 5m, op: gte, a: close,   b: open}       # green/flat candle: the bounce
+
+  # P3 CALM PULLBACK: Supertrend with you, previous candle touched EMA 9, this candle resumes the trend, and it is a
+  # calm candle (range ≤ 0.79 ATR); day not already stretched (room ≤ 210 = some of the day's range is used).
+  - id: calm_pullback_ce
+    side: CE
+    days: [Mon, Tue]
+    until: "14:00"
+    all:
+      - {tf: 5m, op: gte, a: room_up, b: 100}
+      - {tf: 5m, op: lte, a: room_up, b: 209.6}
+      - {tf: 5m, op: gt,  a: supertrend_dir, b: 0}
+      - {tf: 5m, op: gt,  a: pullback, b: 0}
+      - {tf: 5m, op: lte, a: range_atr, b: 0.79}
+
+  - id: calm_pullback_pe
+    side: PE
+    days: [Mon, Tue]
+    until: "14:00"
+    all:
+      - {tf: 5m, op: gte, a: room_down, b: 100}
+      - {tf: 5m, op: lte, a: room_down, b: 209.6}
+      - {tf: 5m, op: lt,  a: supertrend_dir, b: 0}
+      - {tf: 5m, op: lt,  a: pullback, b: 0}
+      - {tf: 5m, op: lte, a: range_atr, b: 0.79}
+
+  # ── previous setups (A/B/C, 2026-12-08), switched off ────────────────────────────────────────────────────────────
   # A — TREND PULLBACK: a clean trend, price dips to the 9 EMA, and the next candle resumes the trend.
   - id: trend_pullback_ce
+    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 82% Mon/Tue)
     side: CE
     all:
       - {tf: 5m,    op: gte, a: room_up, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
@@ -69,6 +128,7 @@ setups:
       - {tf: 5m,    op: gt,  a: pullback, b: 0}             # previous candle touched EMA 9, this one green & above its high
 
   - id: trend_pullback_pe
+    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 82% Mon/Tue)
     side: PE
     all:
       - {tf: 5m,    op: gte, a: room_down, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
@@ -87,6 +147,7 @@ setups:
 
   # B — OPENING-RANGE TREND BREAKOUT: trend confirmed, price beyond the first 15 minutes' range, not over-stretched.
   - id: orb_breakout_ce
+    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 82% Mon/Tue)
     side: CE
     all:
       - {tf: 5m,    op: gte, a: room_up, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
@@ -102,6 +163,7 @@ setups:
       - {tf: 5m,    op: lte, a: ext_atr, b: 1.5}            # within 1.5 ATR of EMA 20 (don't chase)
 
   - id: orb_breakout_pe
+    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 82% Mon/Tue)
     side: PE
     all:
       - {tf: 5m,    op: gte, a: room_down, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
@@ -120,6 +182,7 @@ setups:
   # like A but for runaway trends: ADX ≥ 30 and NO RSI / stretch cap (A and B skip overheated trends).
   # Test, 41 days: A|B|C 27/33 hit +20 before −25 (82%) vs A|B 25/31 (81%). On 8 Dec it fires 10:20 (+20 next candle).
   - id: trend_strong_ce
+    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 82% Mon/Tue)
     side: CE
     all:
       - {tf: 5m,    op: gte, a: room_up, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
@@ -135,6 +198,7 @@ setups:
       - {tf: fut5m, op: gte, a: vol_ratio, b: 1.2, optional: true}
 
   - id: trend_strong_pe
+    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 82% Mon/Tue)
     side: PE
     all:
       - {tf: 5m,    op: gte, a: room_down, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)

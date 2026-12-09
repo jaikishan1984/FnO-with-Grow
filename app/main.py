@@ -258,17 +258,17 @@ def auto_take(sig: dict, guard: dict, t: float, desk: Desk | None = None) -> Non
     if desk.soft:
         sig["auto_note"] = "; ".join(filter(None, [sig.get("auto_note"), "advisory: " + "; ".join(desk.soft)]))
     if sig.get("late"):
-        v = v + ["after the 12:15 entry window"]
+        v = v + [sig.get("watch_why") or "after the 12:15 entry window"]
     if v and (desk.day_stop(guard, t) or guard.get("kill_switch") or sig.get("late")) and guard.get("mode") == "paper" \
             and guard.get("observe_after_stop", True) \
             and all("daily loss limit" in x or "daily profit target" in x or "kill switch" in x or "entry window" in x for x in v):
         # user, 2026-12-08: trading is stopped (₹ day stop or Stop button) but keep watching every setup:
         # paper-track the signal, NOT counted in the day's P&L
         why = ("the day stop" if desk.day_stop(guard, t) else "you pressed Stop trading" if guard.get("kill_switch")
-               else "the 12:15 entry window")
+               else (sig.get("watch_why") or "the 12:15 entry window"))
         sig.update(status="observed", observed=True, skip_reason="; ".join(v))
         pos = desk.open_paper(sig, t)
-        pos.update(auto=True, note=f"after {why}: observed only, not counted")
+        pos.update(auto=True, note=f"{why if why.startswith(('after', 'outside')) else 'after ' + why}: observed only, not counted")
         return
     if v:
         sig.update(status="skipped", skip_reason="; ".join(v))
@@ -614,7 +614,9 @@ def day_timeline(t: float) -> dict:
             if any(r["side"] == x["side"] and abs(mins(r["in"]) - mins(x["buy_time"])) <= 5 for r in live_rows):
                 continue
             if True:
-                rows.append({"kind": "missed", "why": "desk off" if x["missed"] else "not taken live",
+                watch = bool(x.get("observed"))  # replay says watch-only (off day / after window / after stop): not counted
+                rows.append({"kind": "watched" if watch else "missed",
+                             "why": ("watch only, not counted" if watch else "desk off" if x["missed"] else "not taken live"),
                              "side": x["side"], "contract": x["contract"], "qty": x["qty"],
                              "in": x["buy_time"], "out": x["sell_time"], "buy": x["buy"], "sell": x["sell"] or x["ltp"],
                              "status": x["status"], "reason": x["reason"], "pnl_inr": round(x["pnl_inr"] or 0),
@@ -797,7 +799,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "title": f"EXIT — {last['exit_reason']}" if real else (f"Profit booked: +₹{last['pnl_inr']:,.0f}" if good else f"Loss booked: ₹{last['pnl_inr']:,.0f}"),
                 "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"]}
     if live and not is_market_open(t):
-        return {"tone": "idle", "title": "Market closed", "lines": ["NSE opens 9:15 on the next trading day; signals can appear 9:35–12:15 (9:15–9:30 is watching only).",
+        return {"tone": "idle", "title": "Market closed", "lines": ["NSE opens 9:15 on the next trading day; counted signals 9:35–14:00 on Mon/Tue (other days and 9:15–9:30 are watch only).",
                 "The day's trades and report stay below."]}
     friendly = {"max trades": "You've taken today's maximum number of trades.", "loss limit": "Daily loss limit reached: stop for today.",
                 "profit target": "Daily profit target reached: well done, stop for today.", "kill switch": "You pressed “Stop trading today”. Click “Start trading again” (top right) to resume."}
@@ -818,6 +820,13 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
     if hm < start:
         return {"tone": "wait", "title": f"Day decided at {bias_at}: first action candle closes {start[0]}:{start[1]:02d}",
                 "lines": [_bias_line(), f"Signals on every closed 5-min candle from {start[0]}:{start[1]:02d} to {end[0]}:{end[1]:02d}."]}
+    count_days = sorted({d for x in rules.get("setups", []) if x.get("enabled", True) is not False for d in (x.get("days") or [])})
+    if count_days and n.strftime("%a") not in count_days and not dry():
+        # 2026-12-09 research: the setups only reach 80% on Mon/Tue; other days are WATCH ONLY (paper-tracked, not counted)
+        return {"tone": "wait", "title": f"👁 WATCH-ONLY DAY ({n.strftime('%A')})",
+                "lines": [f"Your rules count trades only on {' / '.join(count_days)} (82% in the 60-day test; other days 65%).",
+                          "Setups today are paper-tracked as observed and NOT counted in the day's P&L.", _bias_line()],
+                "watching": watching_box(t, rules, guard, desk)}
     if hm > end:
         took = desk.today_positions(t)
         if not took:
