@@ -156,7 +156,8 @@ def summarize(desk: Desk, now: float, live_since: float | None) -> dict:
                "buy_time": _hm(p["opened"]), "buy": p["entry_premium"],
                "sell_time": _hm(p["closed"]) if p["status"] == "closed" else None, "sell": p.get("exit_premium"),
                "ltp": p["ltp"], "reason": p.get("exit_reason"), "pnl_inr": p["pnl_inr"], "status": p["status"],
-               "missed": is_missed(p["opened"]), "note": p.get("note"), "observed": bool(p.get("observed")), **moves(p)}
+               "missed": is_missed(p["opened"]), "note": p.get("note"), "observed": bool(p.get("observed")), **moves(p),
+               "raw": {k: v for k, v in p.items() if k not in ("checked_to",)}}  # full position: adopted after a sleep gap
               for p in allp]
     not_taken = [{"time": _hm(x["created"]), "side": x["side"], "status": x["status"], "missed": is_missed(x["created"]),
                   "why": "; ".join(x.get("filtered_by") or x.get("blocked_by") or [x.get("skip_reason") or x["status"]])}

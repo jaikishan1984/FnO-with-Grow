@@ -128,7 +128,7 @@ Tested on 60 days of Groww data (`research/README.md`): about **85% of trades re
 | Groww login page hangs | Delete `.secrets/groww_client.json`, restart the desk, click **Connect Groww**. |
 | "address already in use" | Another copy is running. Close it, or run `lsof -i :8000` and stop that process. |
 | No signals all day | Normal on sideways days: every rule must pass. The guide box shows which ones didn't. |
-| Mac went to sleep, trades missing | Start with `caffeinate -i ./run.sh`; missed trades still appear in the table from the replay. |
+| Mac went to sleep | Nothing is lost. On wake the desk catches up from Groww's history: trades the rules took while it slept are added as normal (counted) paper trades, and an open trade is closed at its target or stop if that was hit while asleep. Works while the Groww login is valid (until 6 AM). To keep it running live, start with `caffeinate -is ./run.sh` on the charger. |
 
 ---
 

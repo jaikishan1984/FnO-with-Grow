@@ -87,3 +87,7 @@ Premium pulse box (user, 2026-12-09): its own highlighted full-width box above t
 sampled every 2 s by `price_loop` (separate from the slow candle/chain loop), 9:15–15:30. Three separate cells: 1 / 5 / 15 min,
 each CALL side / PUT side / Stuck / Mixed (`pulse.WIN` thresholds; a change must hold 10/20/40 s, no flicker). Overall:
 ALL GREEN or ALL RED only if all three agree, NEUTRAL if none has a side, else MIXED. Per-strike 1m/5m changes.
+Sleep gaps (user, 2026-12-09: desk is ON while Groww is logged in, Mac asleep or not; `app/gaps.py`): no tick for > 90 s in
+market hours with a token older than the gap = gap. On wake: open paper trades checked on 1-min option candles (target/stop/
+15:20 hit while asleep → closed at that price/time); replay trades that started in the gap are adopted as COUNTED paper trades.
+"Missed (desk off)" now only means before the desk's first start today. Heartbeat in data/alive.json.

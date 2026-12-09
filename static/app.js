@@ -44,6 +44,8 @@ async function loadCandles(tf) {
 
 // ── the big "what to do now" box ──
 function renderAction() {
+  $("gapnote").style.display = S.gap_note ? "" : "none";
+  if (S.gap_note) setHTML("gapnote", "😴 " + esc(S.gap_note));
   renderPulse();
   renderTiles();
   const g = S.guide;

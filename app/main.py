@@ -20,7 +20,7 @@ from . import catchup
 from .glitches import Glitches
 from . import charges as charges_mod
 from . import chain as ch
-from . import pulse
+from . import gaps, pulse
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
 from datetime import datetime, time as dtime
@@ -86,6 +86,13 @@ async def tick() -> None:
     rules, guard = load("rules.yaml"), effective_guard()
     S["rules_errors"] = validate(rules)
     t = now()
+    if not dry():
+        gap = gaps.check(S, t)
+        if gap:  # the Mac slept: settle open trades from Groww history before live prices touch them
+            done = await gaps.close_open_trades(S, gap, guard.get("square_off_at", "15:20"))
+            S["gap_note"] = (f"Mac was asleep {_hm(gap[0])}–{_hm(gap[1])}: caught up from Groww history"
+                             + (f" ({'; '.join(done)})" if done else ""))
+            S["catchup_bar"] = None  # replay now, to adopt trades from the gap
     heavy = dry() or t - S.get("candles_at", 0) >= 10 or not S["candles"]["5m"]
     try:
         if not heavy:
@@ -235,6 +242,9 @@ async def refresh_catchup(rules: dict, guard: dict, t: float) -> None:
     try:
         S["catchup"] = freeze_replay(await catchup.run(S["provider"].call_tool, S["candles"], S["chain"], rules, guard, t,
                                                        S.get("live_since"), auto_take), t)
+        added = gaps.adopt_replay_trades(S)
+        if added:
+            S["gap_note"] = (S.get("gap_note") or "Mac was asleep") + f" · trades taken while asleep: {', '.join(added)}"
     except Exception as e:  # noqa: BLE001
         S["catchup"] = {"ready": False, "why": f"{type(e).__name__}: {e}"[:300]}
 
@@ -1158,7 +1168,7 @@ def api_state():
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "hours": hour_boxes(t, rules, tl), "opening": opening_box(t, rules), "first_hour": first_hour_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": hour_boxes(t, rules, tl), "opening": opening_box(t, rules), "first_hour": first_hour_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }
