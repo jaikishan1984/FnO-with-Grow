@@ -226,9 +226,10 @@
     <div class="card"><h3><span>NIFTY 50 · 15 min (context chart)</span><span id="src15" class="mute"></span></h3><div class="chart" id="c15"></div></div>
   </div>
 
-  <div class="card"><h3><span>Groww data health today</span><span id="glitchHdr" class="mute"></span></h3><div id="glitches"></div></div>
+  <!-- hidden for now (user, 2026-12-09): data health, how to use, details. Remove style="display:none" to show again. -->
+  <div class="card" style="display:none"><h3><span>Groww data health today</span><span id="glitchHdr" class="mute"></span></h3><div id="glitches"></div></div>
 
-  <details class="box"><summary>How to use this</summary>
+  <details class="box" style="display:none"><summary>How to use this</summary>
     <ol class="help">
       <li><b>Before 9:15</b> — click <b>Connect Groww</b> (one click each morning; Groww's login expires at 6 AM).</li>
       <li><b>9:15–9:30</b>: watching mode. Indicators collect data, no signals. At <b>9:30</b> the box shows the day's side: 🟢 GREEN (CALL) or 🔴 RED (PUT).</li>
@@ -243,7 +244,7 @@
     <div class="mute">Money settings (capital, lots, daily profit/loss stop) are in <b>config/guardrails.yaml</b>. Trading rules are in <b>config/rules.yaml</b>.</div>
   </details>
 
-  <details class="box" id="detailsBox"><summary>Show details (rule checklist, option chain, signal log)</summary>
+  <details class="box" id="detailsBox" style="display:none"><summary>Show details (rule checklist, option chain, signal log)</summary>
     <div class="card" style="margin-top:12px"><h3><span>Market strength (12 indicators)</span><span id="strengthHdr" class="mute"></span></h3><div id="strength" class="mute"></div></div>
     <div class="grid2">
       <div class="card"><h3><span>Chart rules right now</span><span id="evalBar" class="mute"></span></h3><div id="snap" class="mute">—</div></div>
