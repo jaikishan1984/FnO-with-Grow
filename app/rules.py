@@ -25,7 +25,7 @@ OPS = {
 }
 UNARY = {"rising", "falling"}
 OPERAND = re.compile(r"^(close|open|high|low|supertrend_dir|prev_day_high|prev_day_low|orb_high|orb_low|opening_signal"
-                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down|rsi_chg|macd_atr|range_atr"
+                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down|rsi_chg|macd_atr|range_atr|body"
                      r"|(ema|rsi|atr)_(\d+))$")
 TFS = {**TF_SECONDS, "fut5m": 300}  # fut5m = NIFTY futures 5m candles (have volume → VWAP)
 
@@ -73,6 +73,8 @@ class Series:
             s = [r[i] - r[i - 2] if i >= 2 and r[i] is not None and r[i - 2] is not None else None for i in range(len(r))]
         elif name == "macd_atr":  # MACD histogram in ATRs (comparable across volatile and quiet days)
             s = [m / a if m is not None and a else None for m, a in zip(self.get("macd_hist"), self.get("atr_14"))]
+        elif name == "body":  # candle body in NIFTY points: close − open (+ green, − red)
+            s = [b["c"] - b["o"] for b in c]
         elif name == "range_atr":  # this candle's high − low in ATRs (small = calm candle)
             s = [(b["h"] - b["l"]) / a if a else None for b, a in zip(c, self.get("atr_14"))]
         elif name == "vwap":

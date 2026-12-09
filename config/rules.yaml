@@ -9,7 +9,7 @@
 # Ops:      gt | lt | gte | lte | cross_above | cross_below | rising | falling  (rising/falling need no b)
 # Every condition names its timeframe (5m or 15m). Evaluated on CLOSED candles only.
 # ─────────────────────────────────────────────────────────────────────────────
-name: tested-p1-p3-v5   # 2026-12-09: P1 trend dip + P3 calm pullback, every day
+name: tested-p1-p3-v6   # 2026-12-09: strong-candle P1 + P3, ATM/ITM fastest strike, ±20 option pts
 underlying: NIFTY
 entry_timeframe: 5m          # R13: trade is placed on the 5-min; 15-min gives context
 
@@ -50,17 +50,15 @@ supertrend: {period: 10, multiplier: 3}
 # Small sample, picked from many combinations: expect the live hit rate to be LOWER. Paper-trade before trusting it.
 # `optional: true` (user, 2026-12-08): MACD and volume are shown but never block an entry; every other condition must pass.
 setups:
-  # ── 2026-12-09 RESEARCH (user: "8 of 10 trades must win, +20 option points, strike at most 200 ITM, EVERY day") ───
-  # 60 Groww days (10 Sep – 9 Dec 2026, all 5m; Groww keeps 90 calendar days). Entries 09:35–14:00 on 5m closes,
-  # one trade at a time. A win = +20 OPTION pts at a ≤200-ITM strike before NIFTY −25. At 200 ITM that needs NIFTY
-  # ≈ +29 Wed/Thu, +28 Fri, +24 Mon, +20 Tue (expiry). Rules had to hold in each of three 20-day blocks.
-  #   P1 or P3, ALL days: 60/85 = 71% (blocks 71%, 67%, 74%), trades on 40 of 60 days. Mon/Tue 82%, Wed–Fri 65%.
-  #   P2 (morning volume push) dropped: with one side chosen it won only ~50%.  Old A/B/C (below, off): 66%.
-  #   Option-chain rules R4–R8 also apply live (not in the test). `until`: last counted entry for that setup.
-  # Scripts and numbers: research/README.md, research/itm200.py.
+  # ── 2026-12-09 RESEARCH v6 (user: ATM/ITM ≤ 200 deep, fastest to +20, premium ≤ ₹250, exits +20 / −20 OPTION pts) ─
+  # 60 Groww days (10 Sep – 9 Dec 2026, 5m). Entries 09:35–14:00, every day, one trade at a time. With the ₹250 cap
+  # the fastest strike is ≈ 200 ITM Mon/Tue, 150 ITM Fri, 100 ITM Wed/Thu (+20 option pts ≈ NIFTY +24/+20/+30/+33).
+  #   P1 (strong candle) or P3: 44/64 = 69% (blocks 61%, 71%, 72%), trades on 36 of 60 days, net ≈ +500 option pts.
+  #   Old counter-candle P1 or P3 with the same 1:1 exits: 52/81 = 64%.  A/B/C (below, off).  P2 dropped (~50%).
+  #   Option-chain rules R4–R6 also apply live (not in the test). `until`: last counted entry. Script: research/v6.py
 
-  # P1 TREND DIP: strong RSI that has started to cool, MACD not stretched, and this candle is a counter candle
-  # (red in an uptrend / green in a downtrend): buy the dip of a strong move.
+  # P1 STRONG CANDLE: strong RSI that has started to cool, MACD not stretched, and this candle is a STRONG candle
+  # in the trade's direction (≥ 30 NIFTY pts). Rare (1 in 60 days); P3 does most of the work.
   - id: trend_dip_ce
     side: CE
     until: "14:00"
@@ -69,7 +67,7 @@ setups:
       - {tf: 5m, op: gte, a: rsi_14,  b: 62.98}      # strong up momentum …
       - {tf: 5m, op: lte, a: rsi_chg, b: -1.45}      # … that is cooling (RSI down ≥1.45 over 2 candles)
       - {tf: 5m, op: lte, a: macd_atr, b: 0.21}      # MACD histogram not stretched (≤ 0.21 ATR)
-      - {tf: 5m, op: lte, a: close,   b: open}       # this candle is red/flat: the dip
+      - {tf: 5m, op: gte, a: body,    b: 30}         # user, 2026-12-09: a STRONG green candle (close − open ≥ 30 pts)
 
   - id: trend_dip_pe
     side: PE
@@ -79,7 +77,7 @@ setups:
       - {tf: 5m, op: lte, a: rsi_14,  b: 37.02}
       - {tf: 5m, op: gte, a: rsi_chg, b: 1.45}
       - {tf: 5m, op: gte, a: macd_atr, b: -0.21}
-      - {tf: 5m, op: gte, a: close,   b: open}       # green/flat candle: the bounce
+      - {tf: 5m, op: lte, a: body,    b: -30}        # a STRONG red candle (open − close ≥ 30 pts)
 
   # P3 CALM PULLBACK: Supertrend with you, previous candle touched EMA 9, this candle resumes the trend, and it is a
   # calm candle (range ≤ 0.79 ATR); day not already stretched (room ≤ 210 = some of the day's range is used).
@@ -270,9 +268,10 @@ chain:
   iv_band:                   # R7  ATM IV → strike band
     itm_below: 15
     otm_above: 20
-  strike_pick: move          # GOLDEN RULE (user, 2026-12-08): buy IN THE MONEY only, never OTM. The desk takes the nearest
+  strike_pick: fastest        # user, 2026-12-09: ATM or ITM (never OTM), ≤ max_itm_points deep, fastest to +20
   max_move_for_target: 28    #   ITM strike (50/100/150… in) whose +premium_target_points need ≤ 28 NIFTY points
   max_itm_strikes: 4         #   (Black-Scholes with Groww's live IV). R7 band is not used in this mode. "band" = old R7/R8.
+  max_itm_points: 200         # user, 2026-12-09: at most 200 pts in the money
   band_strikes: 2            # R8  candidates per band (e.g. ITM = 1–2 strikes in the money)
                              #     pick: highest delta + lowest theta + lowest OI (rank sum); never on cheapness
 
@@ -292,6 +291,8 @@ exits:
   premium_target_points: 20
   index_target_points: 20    # used only when target_on: index
   index_move_for_target: 28  # backtest (index only): NIFTY move that pays +20 on the ITM strike the desk picks
+  sl_on: premium               # user, 2026-12-09: stop in OPTION points (1:1 with the +20 target)
+  premium_sl_points: 20
   index_sl_points: 25
   # R10 candle exits OFF for the tested setups (they cut winners before +20). Set true / 2 to bring them back.
   engulfing_exit: false

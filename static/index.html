@@ -135,6 +135,11 @@
   .chip.c-ce { color:var(--up); border-color:#1d4d47; background:#12261f; }
   .chip.c-pe { color:var(--down); border-color:#5a2726; background:#2b1616; }
   @media (max-width: 1000px) { .score { grid-template-columns: repeat(4, 1fr); } .charts, .grid2 { grid-template-columns: 1fr; } }
+  .openbox{background:var(--card,#1c1c1e);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:12px 16px;margin:10px 0;
+    display:flex;flex-wrap:wrap;gap:6px 22px;align-items:baseline}
+  .openbox h2{font-size:13px;font-weight:600;color:#8e8e93;margin:0;width:100%;text-transform:uppercase;letter-spacing:.04em}
+  .openbox .verdict{font-size:20px;font-weight:700}
+  .openbox .kv{font-size:13px;color:#c7c7cc}.openbox .kv b{color:#fff;font-weight:600}
 </style>
 </head>
 <body>
@@ -154,6 +159,7 @@
     <span>NIFTY weekly options expire today. Be extra careful taking a trade: the market can be very volatile, and in-the-money
     options move almost point-for-point with NIFTY, so a stop can cost more than planned.</span></div>
   <div id="practicebar"></div>
+  <div id="openbox" class="openbox" style="display:none"></div>
   <div id="action" class="action">Loading…</div>
   <div id="watchbox" class="watchbox" style="display:none"></div>
 
@@ -195,6 +201,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261209b"></script>
+<script src="/static/app.js?v=20261209c"></script>
 </body>
 </html>

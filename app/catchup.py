@@ -107,7 +107,10 @@ async def run(call_tool, candles: dict, chain_now: dict, rules: dict, guard: dic
             sg = 1 if p["side"] == "CE" else -1
             if rules.get("exits", {}).get("mode") == "fixed":  # exits on the NIFTY level; premium = option close
                 lo, hi = (bar["l"], bar["h"]) if sg == 1 else (-bar["h"], -bar["l"])
-                if p.get("target_on") == "premium":  # stop first (conservative), then +N option points
+                if p.get("target_on") == "premium" and p.get("sl_on") == "premium":  # both in option points (1:1)
+                    hit = ("stop loss", p["sl_premium"]) if ob["l"] <= p["sl_premium"] else \
+                          ("target", p["target_premium"]) if ob["h"] >= p["target_premium"] else None
+                elif p.get("target_on") == "premium":  # stop first (conservative), then +N option points
                     hit = ("stop loss", ob["c"]) if lo <= sg * p["index_sl"] else \
                           ("target", p["target_premium"]) if ob["h"] >= p["target_premium"] else None
                 else:
@@ -118,7 +121,8 @@ async def run(call_tool, candles: dict, chain_now: dict, rules: dict, guard: dic
                       ("target", p["target_premium"]) if ob["h"] >= p["target_premium"] else None
             if hit:
                 pts = round(hit[1] - p["entry_premium"], 2)
-                xs = p["index_sl"] if hit[0] == "stop loss" else (bar["h"] if sg == 1 else bar["l"])
+                xs = (p["index_sl"] if hit[0] == "stop loss" and p.get("sl_on") != "premium"
+                      else bar["c"] if hit[0] == "stop loss" else (bar["h"] if sg == 1 else bar["l"]))
                 p.update(status="closed", closed=t, exit_premium=hit[1], exit_reason=hit[0], ltp=hit[1], exit_spot=xs,
                          pnl_pts=pts, pnl_inr=round(pts * p["qty"], 0))
         desk.mark(ch, c5[: i + 1], rules, g, t)

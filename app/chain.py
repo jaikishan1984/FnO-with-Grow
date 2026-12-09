@@ -134,10 +134,17 @@ def pick_itm_for_move(chain: dict, s: dict, side: str, cfg: dict, gain: float, m
         yrs = max(e - t, 300) / (365 * 86400)
     rows = {r["strike"]: r for r in chain["rows"]}
     with_iv = [(r["strike"], r[side]["iv"]) for r in chain["rows"] if r[side].get("iv")]
-    first_itm = atm if sgn * (spot - atm) > 0 else atm - sgn * step  # ATM itself counts if already in the money
+    fastest = cfg.get("strike_pick") == "fastest"
+    if fastest:
+        # user, 2026-12-09: ATM or ITM (never OTM), at most `max_itm_points` deep; take the one that reaches +gain fastest
+        deep = int(cfg.get("max_itm_points", 200))
+        ks = [atm - sgn * step * i for i in range(deep // step + 2)]
+        ks = [k for k in ks if k == atm or 0 < sgn * (spot - k) <= deep]
+    else:
+        first_itm = atm if sgn * (spot - atm) > 0 else atm - sgn * step  # ATM itself counts if already in the money
+        ks = [first_itm - sgn * step * i for i in range(cfg.get("max_itm_strikes", 4))]
     cands = []
-    for i in range(cfg.get("max_itm_strikes", 4)):
-        k = first_itm - sgn * step * i
+    for k in ks:
         leg = rows.get(k, {}).get(side) or {}
         if not leg.get("ltp") or (max_premium and leg["ltp"] > max_premium):
             continue
@@ -152,7 +159,10 @@ def pick_itm_for_move(chain: dict, s: dict, side: str, cfg: dict, gain: float, m
         return None
     lim = cfg.get("max_move_for_target", 28)
     ok = [c for c in cands if c["move_needed"] is not None and c["move_needed"] <= lim]
-    best = ok[0] if ok else min(cands, key=lambda c: c["move_needed"] or 1e9)
+    if fastest:
+        best = min(cands, key=lambda c: c["move_needed"] or 1e9)
+    else:
+        best = ok[0] if ok else min(cands, key=lambda c: c["move_needed"] or 1e9)
     best = dict(best, abs_delta=abs(best["delta"] or 0.5), abs_theta=abs(best.get("theta") or 0))
     best["candidates"] = [{"strike": c["strike"], "ltp": c["ltp"], "delta": c["delta"], "theta": c.get("theta"),
                            "oi": c.get("oi"), "move_needed": c["move_needed"], "itm_by": c["itm_by"]} for c in cands]
@@ -162,7 +172,7 @@ def pick_itm_for_move(chain: dict, s: dict, side: str, cfg: dict, gain: float, m
 def pick_strike(chain: dict, s: dict, side: str, band: str, cfg: dict, max_premium: float | None) -> dict | None:
     """R8: inside the IV band pick highest |delta|, lowest |theta|, lowest OI (rank sum). Never pick on cheapness.
     strike_pick: move → pick_itm_for_move (ITM only, chosen by the NIFTY move needed for the premium target)."""
-    if cfg.get("strike_pick") == "move":
+    if cfg.get("strike_pick") in ("move", "fastest"):
         return pick_itm_for_move(chain, s, side, cfg, cfg.get("premium_target_points", 20), max_premium)
     step = cfg.get("strike_step", 50)
     n = cfg.get("band_strikes", 2)
@@ -211,11 +221,17 @@ def trade_levels(side: str, spot: float, s: dict, opt: dict, ex: dict, swing_low
         if on_prem:  # target = +N option points; index_target is only the estimated NIFTY move for it
             tgt_pts = float(ex.get("premium_target_points", 20))
             tp_i = opt.get("move_needed") or round(tgt_pts / delta)
+        sl_prem = ex.get("sl_on") == "premium"
+        if sl_prem:  # user, 2026-12-09: stop in OPTION points too (1:1); index_sl is only the estimated NIFTY move
+            sl_pts = float(ex.get("premium_sl_points", 20))
+            sl_i = opt.get("move_needed") or round(sl_pts / delta)
         return {"entry_premium": entry, "target_pts": tgt_pts, "sl_pts": sl_pts,
                 "target_premium": round(entry + tgt_pts, 2), "sl_premium": round(max(entry - sl_pts, 0.05), 2),
                 "index_sl": round(spot - sgn * sl_i, 2), "index_target": round(spot + sgn * tp_i, 2),
                 "target_capped_by_wall": False, "wall": None, "move_needed": opt.get("move_needed"), "itm_by": opt.get("itm_by"),
-                "exit_by": "premium target, NIFTY stop" if on_prem else "index", "target_on": "premium" if on_prem else "index",
+                "exit_by": ("premium target, premium stop" if on_prem and sl_prem else "premium target, NIFTY stop" if on_prem
+                            else "index"), "target_on": "premium" if on_prem else "index",
+                "sl_on": "premium" if sl_prem else "index",
                 "target_pct": round(100 * tgt_pts / entry, 1) if entry else None,
                 "sl_pct": round(100 * sl_pts / entry, 1) if entry else None}
     if side == "CE" and spot > s["resistance"]:

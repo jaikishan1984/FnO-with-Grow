@@ -33,3 +33,8 @@ Entries 09:20–15:00 on 5m closes, one trade at a time, max 3/day, room ≥ 100
 +20 option pts at 200 ITM (Black-Scholes, IV 14%) needs NIFTY ≈ +29 Wed/Thu, +28 Fri, +24 Mon, +20 Tue (expiry).
 With that day-specific target vs NIFTY −25: current rules 66% (37/56); P1 74% (26/35); P3 72% (49/68);
 P1 or P3 71% (62/87) — Mon+Tue 27/33 = 82%, Wed–Fri 35/54 = 65%. 80%+ only holds on Monday/expiry Tuesday.
+
+### v6 (2026-12-09, user): exits ±20 OPTION pts (1:1), ATM/ITM ≤ 200 deep fastest to +20, premium ≤ ₹250 — `v6.py`
+With the ₹250 cap the fastest strike is ≈ 200 ITM Mon/Tue, 150 Fri, 100 Wed/Thu (NIFTY +24/+20/+30/+33 for +20).
+P1 with a STRONG with-trend candle (body ≥ 30 pts) or P3: 44/64 = 69% (61/71/72% by block), 36 of 60 days.
+Old counter-candle P1 or P3 with 1:1 exits: 64%. P1-strong alone fires once in 60 days.

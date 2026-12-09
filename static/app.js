@@ -44,6 +44,7 @@ async function loadCandles(tf) {
 
 // ── the big "what to do now" box ──
 function renderAction() {
+  renderOpening();
   const g = S.guide;
   let btns = "";
   if (g.tone === "signal") {
@@ -262,3 +263,17 @@ $("detailsBox").addEventListener("toggle", () => refresh());
 async function tickAll() { if (await refresh()) await Promise.all([loadCandles("5m"), loadCandles("15m")]); }
 tickAll();
 setInterval(tickAll, 1500);
+
+// user, 2026-12-09: the 9:15–9:30 result has its own box (frozen at 9:30); the box below it is the live trend only
+function renderOpening() {
+  const o = S.opening;
+  $("openbox").style.display = o ? "" : "none";
+  if (!o) return;
+  const n = (x) => (x == null ? "—" : fmt(x));
+  const mv = o.move > 0 ? `<b class="pos">+${o.move}</b>` : o.move < 0 ? `<b class="neg">${o.move}</b>` : `<b>${o.move}</b>`;
+  setHTML("openbox", `<h2>Opening 9:15 – 9:30 ${o.done ? "· result (fixed for the day)" : "· watching, result at 9:30"}</h2>
+    <span class="verdict">${o.verdict ? esc(o.verdict) : "⏳ deciding at 9:30"}</span>
+    ${o.verdict ? `<span class="kv">CALL <b>${o.ce}/${o.total}</b> · PUT <b>${o.pe}/${o.total}</b> indicators</span>` : ""}
+    <span class="kv">Open <b>${n(o.open)}</b> → ${o.done ? "9:30" : "now"} <b>${n(o.close)}</b> (${mv} pts)</span>
+    <span class="kv">High <b>${n(o.high)}</b> · Low <b>${n(o.low)}</b> · Range <b>${o.range}</b> pts</span>`);
+}

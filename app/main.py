@@ -708,7 +708,7 @@ def watch_view(t: float, rules: dict, guard: dict) -> dict:
         pick = opt and opt["strike"]
         out["band"] = band
     strikes = []
-    if lean and opt and opt.get("candidates") and rules.get("chain", {}).get("strike_pick") == "move":
+    if lean and opt and opt.get("candidates") and rules.get("chain", {}).get("strike_pick") in ("move", "fastest"):
         # ITM only: the strikes the picker weighed, each with the NIFTY move it needs for +20
         for c in opt["candidates"][:3]:
             leg = rows.get(c["strike"], {}).get(lean, {})
@@ -785,7 +785,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
         who = "AUTO PAPER TRADE" if op.get("auto") else ("PAPER TRADE" if op["kind"] == "paper" else "IN TRADE")
         return {"tone": "trade", "title": f"{who}: BOUGHT {op['contract']}",
                 "lines": [f"Now ₹{op['ltp']:.2f}  ({sign}{op['pnl_pts']:.2f} pts, {sign}₹{op['pnl_inr']:,.0f}) — bought at ₹{op['entry_premium']:.2f}",
-                          f"Book profit at ₹{op['target_premium']:.2f} (+{op['target_pts']:.0f} option pts)  ·  Stop loss: NIFTY {op['index_sl']:.0f}",
+                          f"Book profit at ₹{op['target_premium']:.2f} (+{op['target_pts']:.0f} option pts)  ·  " + (f"Stop loss at ₹{op['sl_premium']:.2f} (−{op['entry_premium'] - op['sl_premium']:.0f} option pts)" if op.get("sl_on") == "premium" else f"Stop loss: NIFTY {op['index_sl']:.0f}"),
                           (f"NIFTY {op['entry_spot']:.0f} → {op['spot_now']:.0f} ({(1 if op['side'] == 'CE' else -1) * (op['spot_now'] - op['entry_spot']):+.0f} pts) for {op['pnl_pts']:+.1f} option pts. "
                            if op.get("spot_now") and op.get("entry_spot") else "")
                           + "The desk exits at the target, the stop or 15:20."
@@ -819,13 +819,13 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "watch": w or None}
     if hm < start:
         return {"tone": "wait", "title": f"Day decided at {bias_at}: first action candle closes {start[0]}:{start[1]:02d}",
-                "lines": [_bias_line(), f"Signals on every closed 5-min candle from {start[0]}:{start[1]:02d} to {end[0]}:{end[1]:02d}."]}
+                "lines": [f"Signals on every closed 5-min candle from {start[0]}:{start[1]:02d} to {end[0]}:{end[1]:02d}."]}
     count_days = sorted({d for x in rules.get("setups", []) if x.get("enabled", True) is not False for d in (x.get("days") or [])})
     if count_days and n.strftime("%a") not in count_days and not dry():
         # only when a setup lists `days` (watch-only on other days); the user chose every day (2026-12-09), so unused now
         return {"tone": "wait", "title": f"👁 WATCH-ONLY DAY ({n.strftime('%A')})",
                 "lines": [f"Your rules count trades only on {' / '.join(count_days)} (82% in the 60-day test; other days 65%).",
-                          "Setups today are paper-tracked as observed and NOT counted in the day's P&L.", _bias_line()],
+                          "Setups today are paper-tracked as observed and NOT counted in the day's P&L."],
                 "watching": watching_box(t, rules, guard, desk)}
     if hm > end:
         took = desk.today_positions(t)
@@ -841,15 +841,14 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
         return {"tone": "watch", "title": "Reading the market…", "lines": ["Waiting for Groww candles and the option chain."]}
     if w["lean"]:
         name = "CALL" if w["lean"] == "CE" else "PUT"
-        title = f"{'🟢' if w['lean'] == 'CE' else '🔴'} {name} side is strong today: {w[w['lean'].lower()]} of {w['total']} indicators agree"
+        title = f"Now: {'🟢' if w['lean'] == 'CE' else '🔴'} {name} side is strong: {w[w['lean'].lower()]} of {w['total']} indicators agree"
         if w.get("optional_note"):
             title += f"  (optional: {w['optional_note']})"
         lines = [("Ready to BUY? Not yet: " + " · ".join(w.get("waiting") or ["waiting for the entry candle"])),
                  w["chain_note"] if not w.get("chain_ok") else ""]
     else:
-        title = f"⚪ No clear side yet: CALL {w['ce']}/{w['total']} · PUT {w['pe']}/{w['total']}"
+        title = f"Now: ⚪ no clear side: CALL {w['ce']}/{w['total']} · PUT {w['pe']}/{w['total']}"
         lines = ["No trade until one side is clearly stronger."]
-    lines.insert(0, _bias_line())
     return {"tone": "watch", "title": title, "lines": [x for x in lines if x], "watch": w,
             "foot": f"Checking every 2 s · buy checks {start[0]}:{start[1]:02d}–{end[0]}:{end[1]:02d} on each closed 5-min candle"}
 
@@ -883,6 +882,22 @@ def _rs(x: float) -> str:
 def watching_box(t: float, rules: dict, guard: dict, desk: Desk) -> dict:
     lines, w = still_watching(t, rules, guard, obs_block(desk.today_positions(t, observed=True)))
     return {"title": "👁 Still watching the market (not counted)", "lines": lines, "watch": w}
+
+
+def opening_box(t: float, rules: dict) -> dict | None:
+    """User, 2026-12-09: the 9:15–9:30 result in its OWN box (frozen at 9:30), apart from the live trend after it."""
+    day = ist_date(int(t))
+    first = [b for b in S["candles"].get("5m", []) if ist_date(b["t"]) == day][:3]
+    if not first:
+        return None
+    done = len(first) == 3 and first[-1]["t"] + 300 <= t
+    o, c = first[0]["o"], first[-1]["c"]
+    hi, lo = max(b["h"] for b in first), min(b["l"] for b in first)
+    b = ((S["snapshot"] or {}).get("strength") or {}).get("bias")
+    side = (b or {}).get("side")
+    return {"done": done, "open": o, "close": c, "high": hi, "low": lo, "move": round(c - o, 1), "range": round(hi - lo, 1),
+            "side": side if done and b else None, "ce": (b or {}).get("ce"), "pe": (b or {}).get("pe"), "total": (b or {}).get("total"),
+            "verdict": (None if not (done and b) else {"CE": "🟢 GREEN · CALL side", "PE": "🔴 RED · PUT side"}.get(side, "⚪ NEUTRAL · no clear side"))}
 
 
 def _bias_line() -> str:
@@ -932,7 +947,7 @@ def api_state():
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "opening": opening_box(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }

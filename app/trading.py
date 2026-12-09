@@ -121,7 +121,7 @@ class Desk:
         opt = ch.pick_strike(chain, s, side, band, {**ccfg, "strike_step": opt_cfg.get("strike_step", 50),
                              "premium_target_points": ex.get("premium_target_points", 20)}, max_prem)
         if not opt:
-            what = "ITM" if ccfg.get("strike_pick") == "move" else band
+            what = ("ATM/ITM" if ccfg.get("strike_pick") == "fastest" else "ITM") if ccfg.get("strike_pick") in ("move", "fastest") else band
             sig.update(status="filtered", filtered_by=[f"R7/R8: no {what} strike within premium limit ₹{max_prem}"])
             return self._push(sig)
         look = bars_5m[-ex.get("swing_lookback", 6):]
@@ -252,6 +252,7 @@ class Desk:
                                    "entry_premium", "target_premium", "sl_premium", "target_pts", "sl_pts",
                                    "index_sl", "index_target")}
         pos["target_on"] = sig.get("target_on", "index")
+        pos["sl_on"] = sig.get("sl_on", "index")
         pos.update(kind="paper", observed=bool(sig.get("observed")), entry_spot=sig["spot"], entry_bar=sig["bar_time"], opened=now, status="open",
                    ltp=sig["entry_premium"], pnl_pts=0.0, pnl_inr=0.0)
         self.positions.insert(0, pos)
@@ -272,6 +273,10 @@ class Desk:
         for p in self.positions:
             if p["status"] != "open" or p["kind"] != "paper":
                 continue
+            if ex.get("sl_on") == "premium" and p.get("target_on") == "premium" and p.get("sl_on") != "premium":
+                # user, 2026-12-09: stops are in OPTION points now; trades opened under the old NIFTY stop adopt it
+                p["sl_on"] = "premium"
+                p["sl_premium"] = round(max(p["entry_premium"] - float(ex.get("premium_sl_points", 20)), 0.05), 2)
             ltp = ltp_by_sym.get(p["trading_symbol"], p["ltp"])
             p["ltp"] = ltp
             p["pnl_pts"] = round(ltp - p["entry_premium"], 2)
@@ -285,6 +290,9 @@ class Desk:
                 if p.get("target_on") == "premium":
                     if ltp >= p["target_premium"]:
                         reason = f"target (+{ltp - p['entry_premium']:.1f} option pts)"
+                    elif p.get("sl_on") == "premium":
+                        if ltp <= p["sl_premium"]:
+                            reason = f"stop loss ({ltp - p['entry_premium']:.1f} option pts)"
                     elif sg * (spot - p["index_sl"]) <= 0:
                         reason = f"stop loss (NIFTY {spot:.0f}, −{ex.get('index_sl_points', 25)} pts)"
                 elif sg * (spot - p["index_target"]) >= 0:

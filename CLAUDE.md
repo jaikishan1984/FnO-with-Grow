@@ -61,3 +61,8 @@ Rules v5 (2026-12-09, user: "8 of 10 must win, +20 option pts, strike ≤ 200 IT
 (setup `until`): 60/85 = 71% (Mon/Tue 82%, Wed–Fri 65%). P2 dropped (~50% once one side is chosen). A/B/C kept, off.
 The engine still supports per-setup `days` (watch-only on other days) but the user rejected using it.
 New operands rsi_chg, macd_atr, range_atr. At 200 ITM +20 option pts needs NIFTY ≈ +29 Wed/Thu, +28 Fri, +24 Mon, +20 Tue.
+v6 (2026-12-09, user): exits in OPTION points 1:1: target +20, stop −20 (`exits.sl_on: premium`, `premium_sl_points`;
+open trades from before adopt it). Strike `chain.strike_pick: fastest`: ATM or ITM (never OTM), ≤ `max_itm_points` 200
+deep, premium ≤ ₹250, smallest NIFTY move for +20. P1 candle must be STRONG with the trade (`body` ≥ 30 pts CE / ≤ −30 PE).
+Test: P1 or P3 44/64 = 69%. Capital ₹25,000 (user). Dashboard: 9:15–9:30 result in its own box (`opening`), the box below
+is the live trend only.

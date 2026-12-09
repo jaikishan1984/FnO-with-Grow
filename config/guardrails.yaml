@@ -14,7 +14,7 @@ enforcement: advisory        # advisory (user, 2026-12-08): limits below WARN on
 auto_trade: true             # paper only: the desk takes and closes trades by itself (no clicks) and writes a
                              # day report to data/reports/. false = you click “I took this trade”. Ignored in live modes.
 
-capital_inr: 20000           # ← YOUR CAPITAL. Change to 15000 etc. Lots are reduced if premium × qty exceeds it
+capital_inr: 25000           # ← user, 2026-12-09: capital ₹25,000
 lot_size: 65                 # NIFTY lot size: VERIFY with NSE, it changes periodically
 default_lots: 1              # user, 2026-12-08 12:45: trade ONE lot (65 qty) so the ±₹2,500 day rule holds (R19 allows max 2)
 max_lots_per_trade: 2        # R19 maximum 2 lots
