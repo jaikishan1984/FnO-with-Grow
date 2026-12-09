@@ -1,6 +1,6 @@
 """Premium pulse (user, 2026-12-09: "watch how the ITM call and put premiums move with the spot").
 
-Every ~10 s the desk notes NIFTY spot and the premiums of the 3 nearest ITM CALLs (strikes below spot) and the 3 nearest
+Every 2 s the desk notes NIFTY spot and the premiums of the 3 nearest ITM CALLs (strikes below spot) and the 3 nearest
 ITM PUTs (strikes above spot). Over the last 1 / 5 / 15 minutes it compares the same contracts' premiums:
   CALL premiums rising steadily while PUT premiums fall  → CALL side in control (and vice versa)
   neither side moving                                     → premiums stuck: choppy
@@ -16,7 +16,7 @@ from pathlib import Path
 from .indicators import IST
 
 DIR = Path(__file__).resolve().parent.parent / "data" / "pulse"
-EVERY = 10          # seconds between samples
+EVERY = 2           # seconds between samples (user: refresh every 2 s)
 KEEP = 3 * 3600     # seconds kept in memory
 _buf: list[dict] = []
 _day: str | None = None
@@ -47,7 +47,9 @@ def record(chain: dict | None, t: float, save: bool = True) -> None:
         if save and _path(day).exists():  # restart mid-day: pick up today's samples
             for line in _path(day).read_text().splitlines():
                 try:
-                    _buf.append(json.loads(line))
+                    x = json.loads(line)
+                    if x.get("ce") and x.get("pe"):
+                        _buf.append(x)
                 except ValueError:
                     pass
     if _buf and t - _buf[-1]["t"] < EVERY:
@@ -58,6 +60,8 @@ def record(chain: dict | None, t: float, save: bool = True) -> None:
     s = {"t": int(t), "spot": round(spot, 2),
          "ce": {str(r["strike"]): r["CE"]["ltp"] for r in ce if r["CE"].get("ltp")},
          "pe": {str(r["strike"]): r["PE"]["ltp"] for r in pe if r["PE"].get("ltp")}}
+    if not s["ce"] or not s["pe"]:
+        return  # chain still loading (no premiums yet, e.g. the first seconds after a restart)
     _buf.append(s)
     while _buf and t - _buf[0]["t"] > KEEP:
         _buf.pop(0)
@@ -78,7 +82,11 @@ def _chg(old: dict, new: dict, side: str) -> float | None:
 
 def _steady(t0: float, t1: float, side: str) -> float | None:
     """How steady the move was: net change / total up-and-down travel of the average premium (1 = one-way)."""
-    pts = [s for s in _buf if t0 <= s["t"] <= t1]
+    pts, last = [], None
+    for s in _buf:  # 30-s steps: 2-s tick noise would make every move look unsteady
+        if t0 <= s["t"] <= t1 and (last is None or s["t"] - last >= 30 or s["t"] == t1):
+            pts.append(s)
+            last = s["t"]
     path = []
     for a, b in zip(pts, pts[1:]):
         c = _chg(a, b, side)
@@ -101,19 +109,39 @@ def view(t: float) -> dict | None:
         wins.append({"mins": mins, "ready": True, "spot": round(now["spot"] - old["spot"], 1),
                      "ce": _chg(old, now, "ce"), "pe": _chg(old, now, "pe"),
                      "ce_steady": _steady(old["t"], now["t"], "ce"), "pe_steady": _steady(old["t"], now["t"], "pe")})
-    w = next((x for x in reversed(wins) if x["ready"] and x["ce"] is not None and x["pe"] is not None), None)
+    def side(x):
+        if not x or not x["ready"] or x["ce"] is None or x["pe"] is None:
+            return None
+        if abs(x["ce"]) < 4 and abs(x["pe"]) < 4:
+            return "chop"
+        if x["ce"] >= 6 and x["pe"] <= 0 and (x["ce_steady"] or 0) >= 0.4:
+            return "ce"
+        if x["pe"] >= 6 and x["ce"] <= 0 and (x["pe_steady"] or 0) >= 0.4:
+            return "pe"
+        return "mixed"
+    w5, w15 = wins[1], wins[2]
+    s5, s15 = side(w5), side(w15)
+    w = w5 if s5 else next((x for x in reversed(wins) if side(x)), None)
+    tone = side(w) if w else None
     if not w:
         verdict, tone = "Collecting premiums… (needs a few minutes)", "idle"
     else:
         ce, pe, m = w["ce"], w["pe"], w["mins"]
-        if abs(ce) < 4 and abs(pe) < 4:
-            verdict, tone = f"Premiums stuck on both sides for {m} min (CALL {ce:+.1f}, PUT {pe:+.1f}): choppy, no momentum", "chop"
-        elif ce >= 6 and pe <= 0 and (w["ce_steady"] or 0) >= 0.4:
-            verdict, tone = f"CALL premiums rising steadily ({ce:+.1f} in {m} min) while PUTs fall ({pe:+.1f}): CALL side in control", "ce"
-        elif pe >= 6 and ce <= 0 and (w["pe_steady"] or 0) >= 0.4:
-            verdict, tone = f"PUT premiums rising steadily ({pe:+.1f} in {m} min) while CALLs fall ({ce:+.1f}): PUT side in control", "pe"
-        else:
-            verdict, tone = f"Mixed: CALL {ce:+.1f}, PUT {pe:+.1f} in {m} min: no clear side yet", "mixed"
-    return {"verdict": verdict, "tone": tone, "windows": wins, "spot": now["spot"],
+        also = ""
+        if w is w5 and s15:
+            also = (" · last 15 min agrees" if s15 == s5 else " · last 15 min: no clear side" if s15 in ("mixed", "chop")
+                    else " · last 15 min was the other side")
+        verdict = {"chop": f"Premiums stuck on both sides for {m} min (CALL {ce:+.1f}, PUT {pe:+.1f}): choppy, no momentum",
+                   "ce": f"CALL side in control: ITM CALLs {ce:+.1f} in {m} min, steady, while PUTs {pe:+.1f}",
+                   "pe": f"PUT side in control: ITM PUTs {pe:+.1f} in {m} min, steady, while CALLs {ce:+.1f}",
+                   "mixed": f"Mixed: CALL {ce:+.1f}, PUT {pe:+.1f} in {m} min: no clear side yet"}[tone] + also
+    per = {}
+    for side in ("ce", "pe"):
+        o1, o5 = _at(now["t"] - 60), _at(now["t"] - 300)
+        per[side] = [{"strike": k, "ltp": v,
+                      "m1": round(v - o1[side][k], 1) if o1 and k in o1[side] and now["t"] - o1["t"] >= 50 else None,
+                      "m5": round(v - o5[side][k], 1) if o5 and k in o5[side] and now["t"] - o5["t"] >= 280 else None}
+                     for k, v in now[side].items()]
+    return {"verdict": verdict, "tone": tone, "windows": wins, "spot": now["spot"], "strikes": per,
             "ce": now["ce"], "pe": now["pe"], "at": datetime.fromtimestamp(now["t"], IST).strftime("%H:%M:%S"),
             "note": "Display only: premium history isn't available from Groww, so this isn't backtested yet (saved daily to test later)."}

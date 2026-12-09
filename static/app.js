@@ -44,6 +44,7 @@ async function loadCandles(tf) {
 
 // ── the big "what to do now" box ──
 function renderAction() {
+  renderPulse();
   renderTiles();
   const g = S.guide;
   let btns = "";
@@ -300,14 +301,25 @@ function renderTiles() {
        <div>5m green <b>${x.green5}/${x.n5}</b>${x.n15 ? ` · 15m <b>${x.green15}/${x.n15}</b>` : ""}</div>
        ${x.confirm ? `<div class="faint">${esc(x.confirm)}</div>` : ""}${trades}`));
   }
-  const P = S.pulse;
-  if (P) {
-    const w = [...P.windows].reverse().find((z) => z.ready);
-    const k = P.tone === "ce" ? "green" : P.tone === "pe" ? "red" : P.tone === "chop" ? "choppy" : "neutral";
-    const v = P.tone === "ce" ? "CALL side" : P.tone === "pe" ? "PUT side" : P.tone === "chop" ? "🌀 Stuck" : P.tone === "idle" ? "⏳ Collecting" : "Mixed";
-    out.push(tile(k, `Premium pulse · ${esc(P.at)}`, v,
-      (w ? `<div>${w.mins} min: NIFTY ${pts(w.spot)}</div><div>ITM CALL ${pts(w.ce)} · PUT ${pts(w.pe)}</div>` : "") +
-      `<div class="faint">Info only, not tested yet</div>`));
-  }
   setHTML("tiles", out.join(""));
+}
+
+// user, 2026-12-09: the premium pulse is the main live box, 9:15–15:30, refreshed every 2 s, kept apart from the verdict tiles
+function renderPulse() {
+  const P = S.pulse;
+  $("pulse").style.display = P ? "" : "none";
+  if (!P) return;
+  $("pulse").className = "pulse p-" + P.tone;
+  const sg = (x) => x == null ? `<span class="faint">—</span>` : `<b class="${x > 0 ? "pos" : x < 0 ? "neg" : ""}">${x > 0 ? "+" : ""}${x}</b>`;
+  const st = (x) => x == null ? "" : ` <span class="faint">${Math.round(x * 100)}%</span>`;
+  const rows = P.windows.map((w) => w.ready
+    ? `<tr><td>${w.mins} min</td><td>${sg(w.spot)}</td><td>${sg(w.ce)}${st(w.ce_steady)}</td><td>${sg(w.pe)}${st(w.pe_steady)}</td></tr>`
+    : `<tr><td>${w.mins} min</td><td colspan="3" class="faint">collecting…</td></tr>`).join("");
+  const side = (name, cls, xs) => `<div class="side"><table><tr><th class="${cls}">${name}</th><th>₹</th><th>1m</th><th>5m</th></tr>${(xs || []).map((x) =>
+    `<tr><td>${x.strike}</td><td>${fmt(x.ltp)}</td><td>${sg(x.m1)}</td><td>${sg(x.m5)}</td></tr>`).join("")}</table></div>`;
+  setHTML("pulse", `<div class="ph"><span><i class="live"></i>Premium pulse · live price action</span><span>NIFTY ${fmt(P.spot)} · ${esc(P.at)}</span></div>
+    <div class="pv2">${esc(P.verdict)}</div>
+    <table><tr><th>Last</th><th>NIFTY</th><th>ITM CALL</th><th>ITM PUT</th></tr>${rows}</table>
+    <div class="sides">${side("CALL", "pos", P.strikes && P.strikes.ce)}${side("PUT", "neg", P.strikes && P.strikes.pe)}</div>
+    <div class="foot">Updates every 2 s, 9:15–15:30 · info only: not backtested yet (saved daily to test later)</div>`);
 }

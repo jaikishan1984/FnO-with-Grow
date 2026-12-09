@@ -110,9 +110,9 @@ async def tick() -> None:
         await ltp_candles(p, t)  # Groww's history tool is down: keep going on live prices
     if dry() or t - S["chain_at"] > 20 or S["chain"] is None:
         S["chain"], S["chain_at"] = await p.option_chain(), t
-    else:
-        await quick_prices(p)  # every 2 s: NIFTY spot + the watched strikes + any open trade
-    pulse.record(S["chain"], t, save=not dry())
+    if dry():
+        pulse.record(S["chain"], t, save=False)
+    # live: spot + strikes + pulse refresh in their own 2-s loop (price_loop), so slow candle/chain calls don't hold them up
     S["last_update"] = time.time()
     if dry() and datetime.fromtimestamp(t, IST).time() >= dtime(15, 31):
         S["mock"].clock.pause()  # practice day is over: freeze and show the summary
@@ -401,12 +401,27 @@ async def callback_listener() -> None:
     await asyncio.gather(*(srv.serve() for srv in servers), return_exceptions=True)
 
 
+async def price_loop() -> None:
+    """User, 2026-12-09: NIFTY spot, watched/ITM strike premiums and the premium pulse every 2 s, all market hours."""
+    while True:
+        t0 = time.time()
+        try:
+            if not dry() and S["chain"] and is_market_open(t0):
+                await quick_prices(S["provider"])
+                pulse.record(S["chain"], time.time())
+        except Exception:  # noqa: BLE001 — the main loop shows errors; prices just retry next round
+            pass
+        await asyncio.sleep(max(0.2, 2 - (time.time() - t0)))
+
+
 @contextlib.asynccontextmanager
 async def lifespan(_app):
     task = asyncio.create_task(loop())
+    price_task = asyncio.create_task(price_loop())
     cb_task = asyncio.create_task(callback_listener())
     yield
     task.cancel()
+    price_task.cancel()
     cb_task.cancel()
 
 

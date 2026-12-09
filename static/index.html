@@ -162,6 +162,22 @@
   .tile.k-choppy{border-color:rgba(255,159,10,.4)}.tile.k-choppy .v{color:#ff9f0a}
   .tile.k-wait{opacity:.75}
   .tile .tr{margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.07)}
+  .pulse{margin:12px 0;padding:16px 18px;border-radius:24px;border:2px solid #0a84ff;
+         background:linear-gradient(135deg,rgba(10,132,255,.18),rgba(94,92,230,.12));box-shadow:0 0 24px rgba(10,132,255,.25)}
+  .pulse.p-ce{border-color:#30d158;background:linear-gradient(135deg,rgba(48,209,88,.2),rgba(48,209,88,.06));box-shadow:0 0 24px rgba(48,209,88,.25)}
+  .pulse.p-pe{border-color:#ff453a;background:linear-gradient(135deg,rgba(255,69,58,.2),rgba(255,69,58,.06));box-shadow:0 0 24px rgba(255,69,58,.25)}
+  .pulse.p-chop{border-color:#ff9f0a;background:linear-gradient(135deg,rgba(255,159,10,.18),rgba(255,159,10,.05));box-shadow:0 0 24px rgba(255,159,10,.2)}
+  .pulse .ph{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;letter-spacing:.06em;color:#fff;text-transform:uppercase}
+  .pulse .live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#30d158;margin-right:6px;animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.25}}
+  .pulse .pv2{font-size:22px;font-weight:800;color:#fff;margin:8px 0 10px;line-height:1.25}
+  .pulse table{width:100%;border-collapse:collapse;font-size:14px}.pulse td,.pulse th{padding:4px 6px;text-align:right}
+  .pulse th{font-size:11px;color:#aeaeb2;font-weight:600;text-transform:uppercase}.pulse td:first-child,.pulse th:first-child{text-align:left}
+  .pulse .sides{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+  .pulse .side{background:rgba(0,0,0,.25);border-radius:14px;padding:8px 10px;font-size:13px}
+  .pulse .side h4{margin:0 0 4px;font-size:11px;letter-spacing:.05em;text-transform:uppercase}
+  .pulse .side table{font-size:12px}.pulse .side td,.pulse .side th{padding:2px 3px}.pulse .side{padding:6px 6px}
+  .pulse .pos{color:#30d158}.pulse .neg{color:#ff453a}.pulse .foot{font-size:11px;color:#8e8e93;margin-top:8px}
 </style>
 </head>
 <body>
@@ -181,6 +197,7 @@
     <span>NIFTY weekly options expire today. Be extra careful taking a trade: the market can be very volatile, and in-the-money
     options move almost point-for-point with NIFTY, so a stop can cost more than planned.</span></div>
   <div id="practicebar"></div>
+  <div id="pulse" class="pulse" style="display:none"></div>
   <div id="tiles" class="tiles"></div>
   <div id="action" class="action">Loading…</div>
   <div id="watchbox" class="watchbox" style="display:none"></div>
@@ -223,6 +240,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261209h"></script>
+<script src="/static/app.js?v=20261209k"></script>
 </body>
 </html>
