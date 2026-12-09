@@ -44,3 +44,10 @@ Old counter-candle P1 or P3 with 1:1 exits: 64%. P1-strong alone fires once in 6
   P1|P3 69% (44/64) → 77% (34/44), losses 19 → 9; thresholds 0.30–0.50 all 74–77%; judging at 10:15 = 69%. ADOPTED.
 - 15-minute confirmation (Supertrend, EMA 9/21, RSI, candle colour, close vs EMA 9): 64–70%, fewer trades → info only.
 - PCR / OI / walls / IV / Greeks / scalp: Groww keeps no OI or IV history, so not testable; applied live as the user's rules.
+
+### Time exit (user, 2026-12-09) — `timeexit.py`, current rules, 60 days, option pts from NIFTY move (no theta)
+- Now (target/stop/15:15): 34/44 = 77% target, 9 stops, net +500 option pts.
+- Exit after 3/4/5/6 candles: 40–54% target, net +294 to +429. Winners often need time: 14 of 34 took > 20 min (7 took > 50 min).
+- Same + hold while the entry candle's body isn't covered: 62–67% target, net +386 to +460.
+- Exit only if premium still flat (±3/±5) after 4–6 candles, with or without body hold: 52–71% target, net +314 to +488.
+- Stops barely drop (9 → 7–8): 5 of 9 stops hit within 20 min, before any time exit. NOT ADOPTED (every variant earns less).
