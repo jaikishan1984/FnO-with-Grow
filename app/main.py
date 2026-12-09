@@ -20,7 +20,7 @@ from . import catchup
 from .glitches import Glitches
 from . import charges as charges_mod
 from . import chain as ch
-from . import gaps, pulse
+from . import gaps, pulse, server_mode
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
 from datetime import datetime, time as dtime
@@ -439,7 +439,8 @@ async def price_loop() -> None:
 async def lifespan(_app):
     task = asyncio.create_task(loop())
     price_task = asyncio.create_task(price_loop())
-    cb_task = asyncio.create_task(callback_listener())
+    # on the Mac a local listener catches Groww's localhost redirect; a hosted desk uses paste-back instead
+    cb_task = asyncio.create_task(callback_listener() if not server_mode.ON else asyncio.sleep(0))
     yield
     task.cancel()
     price_task.cancel()
@@ -448,6 +449,25 @@ async def lifespan(_app):
 
 app = FastAPI(title="Nifty Options Desk", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+app.middleware("http")(server_mode.guard)
+if server_mode.ON:  # hosted: compress JSON (state is ~67 KB → ~12 KB) to stay inside the free data allowance
+    from fastapi.middleware.gzip import GZipMiddleware
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_get():
+    return server_mode.login_page() if server_mode.ON else RedirectResponse("/")
+
+
+@app.post("/login")
+async def login_post(request: Request):
+    return await server_mode.login_post(request) if server_mode.ON else RedirectResponse("/", 303)
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -459,6 +479,8 @@ def index():
 @app.get("/auth/login")
 async def auth_login():
     try:
+        if server_mode.ON:
+            return server_mode.groww_paste_page(await oauth.authorize_url())
         return RedirectResponse(await oauth.authorize_url())
     except Exception as e:  # noqa: BLE001
         return HTMLResponse(f"<h3>Could not start Groww login</h3><pre>{e}</pre><a href='/'>back</a>", 502)
@@ -477,6 +499,24 @@ async def auth_callback(request: Request):
     except Exception as e:  # noqa: BLE001
         return HTMLResponse(f"<h3>Groww login failed</h3><pre>{e}</pre><a href='/'>back</a>", 400)
     return RedirectResponse("/")
+
+
+@app.post("/auth/paste")
+async def auth_paste(request: Request):
+    """Hosted desk: finish the Groww login from the pasted localhost address (see app/server_mode.py)."""
+    q = server_mode.parse_pasted(str((await server_mode.form(request)).get("url", "")))
+    if "error" in q:
+        return server_mode.groww_paste_page(await oauth.authorize_url(), f"Groww said: {q.get('error')}")
+    if not q.get("code") or not q.get("state"):
+        return server_mode.groww_paste_page(await oauth.authorize_url(), "That address has no login code. Copy the whole address after logging in.")
+    try:
+        await oauth.handle_callback(q["code"], q["state"])
+        mcp.reset()
+        journal("groww_authorized")
+        S["wake"] = 0
+    except Exception as e:  # noqa: BLE001
+        return server_mode.groww_paste_page(await oauth.authorize_url(), f"Login failed: {e}. Start again with a fresh login.")
+    return RedirectResponse("/", 303)
 
 
 @app.post("/auth/logout")
