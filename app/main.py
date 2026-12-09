@@ -965,6 +965,47 @@ def first_hour_box(t: float, rules: dict) -> dict | None:
             "green15": green15, "n15": len(c15), "st15": st15, "high": hi, "low": lo, "at": cc.get("at", "10:30")}
 
 
+HOURS = (("10:30", "11:30"), ("11:30", "12:30"), ("12:30", "13:30"), ("13:30", "14:30"))
+
+
+def hour_boxes(t: float, rules: dict, tl: dict | None) -> list[dict]:
+    """User, 2026-12-09: after the 9:15–10:30 verdict, one small verdict per hour until 14:30:
+    TRENDY GREEN / TRENDY RED (net move ≥ 35% of the hour's range, same as the choppy rule), NEUTRAL (20–35%),
+    CHOPPY (< 20%), with the hour's 15-min candles as confirmation and the trades taken in that hour."""
+    day = ist_date(int(t))
+    d0 = datetime.fromtimestamp(t, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    mins = lambda hhmm: int(hhmm[:2]) * 60 + int(hhmm[3:])  # noqa: E731
+    out = []
+    for a, b in HOURS:
+        ta, tb = d0 + mins(a) * 60, d0 + mins(b) * 60
+        if t < ta + 300:
+            break
+        c5 = [x for x in (S["candles"].get("5m") or []) if ta <= x["t"] < tb and x["t"] + 300 <= t and ist_date(x["t"]) == day]
+        if not c5:
+            continue
+        c15 = [x for x in (S["candles"].get("15m") or []) if ta <= x["t"] < tb and x["t"] + 900 <= t]
+        net = c5[-1]["c"] - c5[0]["o"]
+        rng = max(x["h"] for x in c5) - min(x["l"] for x in c5)
+        eff = abs(net) / rng if rng else 0.0
+        kind = ("green" if net > 0 else "red") if eff >= 0.35 else "neutral" if eff >= 0.2 else "choppy"
+        verdict = {"green": "📈 TRENDY · GREEN", "red": "📉 TRENDY · RED", "neutral": "⚪ NEUTRAL", "choppy": "🌀 CHOPPY"}[kind]
+        g15 = sum(x["c"] > x["o"] for x in c15)
+        conf = None
+        if c15 and kind in ("green", "red"):
+            agree = g15 if kind == "green" else len(c15) - g15
+            conf = "15-min confirms" if agree * 2 > len(c15) else "15-min doesn't confirm"
+        rows = [r for r in (tl or {}).get("rows", []) if r.get("in") and a <= r["in"] < b]
+        taken = [r for r in rows if r["kind"] != "watched"]
+        out.append({"from": a, "to": b, "done": t >= tb, "kind": kind, "verdict": verdict, "net": round(net, 1),
+                    "range": round(rng, 1), "eff": round(eff, 2), "green5": sum(x["c"] > x["o"] for x in c5), "n5": len(c5),
+                    "green15": g15, "n15": len(c15), "confirm": conf,
+                    "trades": len(taken), "wins": sum((r.get("pnl_inr") or 0) > 0 and r.get("status") == "closed" for r in taken),
+                    "losses": sum((r.get("pnl_inr") or 0) <= 0 and r.get("status") == "closed" for r in taken),
+                    "pnl": sum(r.get("pnl_inr") or 0 for r in taken), "watched": len(rows) - len(taken),
+                    "labels": [r.get("quality") for r in taken if r.get("quality")]})
+    return out
+
+
 def line_15m(t: float, rules: dict) -> str:
     """User's experience: look at the 15-min chart too. Shown for context only (60-day test: as a filter it didn't help)."""
     c15 = [b for b in (S["candles"].get("15m") or []) if b["t"] + 900 <= t]
@@ -1040,7 +1081,7 @@ def api_state():
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "opening": opening_box(t, rules), "first_hour": first_hour_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "hours": hour_boxes(t, rules, tl), "opening": opening_box(t, rules), "first_hour": first_hour_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }

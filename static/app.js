@@ -44,9 +44,7 @@ async function loadCandles(tf) {
 
 // ── the big "what to do now" box ──
 function renderAction() {
-  renderOpening();
-  renderFirstHour();
-  renderPulse();
+  renderTiles();
   const g = S.guide;
   let btns = "";
   if (g.tone === "signal") {
@@ -270,48 +268,46 @@ tickAll();
 setInterval(tickAll, 1500);
 
 // user, 2026-12-09: the 9:15–9:30 result has its own box (frozen at 9:30); the box below it is the live trend only
-function renderOpening() {
+
+// user, 2026-12-09: small tiles, two per row: 9:15–9:30, 9:15–10:30, then one per hour to 14:30, and the premium pulse
+function renderTiles() {
+  const pts = (x) => x == null ? "—" : `<b class="${x > 0 ? "pos" : x < 0 ? "neg" : ""}">${x > 0 ? "+" : ""}${x}</b>`;
+  const kindOf = (v) => !v ? "wait" : /GREEN/.test(v) ? "green" : /RED/.test(v) ? "red" : /CHOPPY/.test(v) ? "choppy" : "neutral";
+  const tile = (k, head, verdict, body) => `<div class="tile k-${k}"><h3>${head}</h3><div class="v">${verdict}</div>${body}</div>`;
+  const out = [];
   const o = S.opening;
-  $("openbox").style.display = o ? "" : "none";
-  if (!o) return;
-  const n = (x) => (x == null ? "—" : fmt(x));
-  const mv = o.move > 0 ? `<b class="pos">+${o.move}</b>` : o.move < 0 ? `<b class="neg">${o.move}</b>` : `<b>${o.move}</b>`;
-  setHTML("openbox", `<h2>Opening 9:15 – 9:30 ${o.done ? "· result (fixed for the day)" : "· watching, result at 9:30"}</h2>
-    <span class="verdict">${o.verdict ? esc(o.verdict) : "⏳ deciding at 9:30"}</span>
-    ${o.verdict ? `<span class="kv">CALL <b>${o.ce}/${o.total}</b> · PUT <b>${o.pe}/${o.total}</b> indicators</span>` : ""}
-    <span class="kv">Open <b>${n(o.open)}</b> → ${o.done ? "9:30" : "now"} <b>${n(o.close)}</b> (${mv} pts)</span>
-    <span class="kv">High <b>${n(o.high)}</b> · Low <b>${n(o.low)}</b> · Range <b>${o.range}</b> pts</span>`);
-}
-
-// user, 2026-12-09: second verdict, 9:15–10:30: trendy GREEN / trendy RED / choppy (5-min rule + 15-min confirmation)
-function renderFirstHour() {
+  if (o) {
+    const v = o.verdict ? esc(o.verdict.replace(" · no clear side", "")) : "⏳ at 9:30";
+    out.push(tile(kindOf(o.verdict), `9:15 – 9:30${o.done ? "" : " · live"}`, v,
+      `<div>Move ${pts(o.move)} · range <b>${o.range}</b></div>
+       ${o.verdict ? `<div>CALL <b>${o.ce}/${o.total}</b> · PUT <b>${o.pe}/${o.total}</b></div>` : ""}`));
+  }
   const h = S.first_hour;
-  $("hourbox").style.display = h ? "" : "none";
-  if (!h) return;
-  const mv = h.net > 0 ? `<b class="pos">+${h.net}</b>` : h.net < 0 ? `<b class="neg">${h.net}</b>` : `<b>${h.net}</b>`;
-  const st = h.st15 === 1 ? "↑ up" : h.st15 === -1 ? "↓ down" : "—";
-  setHTML("hourbox", `<h2>First hour 9:15 – ${esc(h.at)} ${h.done ? "· verdict (fixed for the day)" : "· watching, verdict at " + esc(h.at)}</h2>
-    <span class="verdict">${h.verdict ? esc(h.verdict) : "⏳ deciding at " + esc(h.at)}</span>
-    <span class="kv">5-min: moved ${mv} pts in a <b>${h.range}</b>-pt range = <b>${Math.round(h.efficiency * 100)}%</b>
-      (trendy ≥ ${Math.round(h.need * 100)}%) · green candles <b>${h.green5}/${h.n5}</b></span>
-    <span class="kv">15-min: green candles <b>${h.green15}/${h.n15}</b> · Supertrend <b>${st}</b></span>
-    <span class="kv">${esc(h.advice)}</span>`);
-}
-
-// user, 2026-12-09: live price action of ITM CALL / PUT premiums vs NIFTY spot (display only)
-function renderPulse() {
+  if (h) {
+    const st = h.st15 === 1 ? "↑" : h.st15 === -1 ? "↓" : "—";
+    out.push(tile(h.done ? kindOf(h.verdict) : "wait", `9:15 – ${esc(h.at)}${h.done ? "" : " · live"}`,
+      h.verdict ? esc(h.verdict.replace(" DAY", "").replace(" (CALL side)", "").replace(" (PUT side)", "")) : `⏳ at ${esc(h.at)}`,
+      `<div>Move ${pts(h.net)} in <b>${h.range}</b> · <b>${Math.round(h.efficiency * 100)}%</b></div>
+       <div>15m green <b>${h.green15}/${h.n15}</b> · ST <b>${st}</b></div>
+       ${h.done ? `<div class="faint">${h.verdict && /CHOPPY/.test(h.verdict) ? "No counted trades after 10:30" : esc(h.advice.split(":")[0])}</div>` : ""}`));
+  }
+  for (const x of S.hours || []) {
+    const trades = x.trades
+      ? `<div class="tr">${x.trades} trade${x.trades > 1 ? "s" : ""} · ${x.wins}W ${x.losses}L · ${pts(x.pnl)}${x.labels.length ? ` <span class="faint">${x.labels.join(", ")}</span>` : ""}</div>`
+      : `<div class="tr faint">No trades${x.watched ? ` · ${x.watched} watched` : ""}</div>`;
+    out.push(tile(x.kind, `${x.from} – ${x.to}${x.done ? "" : " · live"}`, esc(x.verdict),
+      `<div>Move ${pts(x.net)} in <b>${x.range}</b> · <b>${Math.round(x.eff * 100)}%</b></div>
+       <div>5m green <b>${x.green5}/${x.n5}</b>${x.n15 ? ` · 15m <b>${x.green15}/${x.n15}</b>` : ""}</div>
+       ${x.confirm ? `<div class="faint">${esc(x.confirm)}</div>` : ""}${trades}`));
+  }
   const P = S.pulse;
-  $("pulsebox").style.display = P ? "" : "none";
-  if (!P) return;
-  const sg = (x) => x == null ? "—" : `<b class="${x > 0 ? "pos" : x < 0 ? "neg" : ""}">${x > 0 ? "+" : ""}${x}</b>`;
-  const st = (x) => x == null ? "" : ` <span class="faint">(${Math.round(x * 100)}% steady)</span>`;
-  const rows = P.windows.map((w) => w.ready
-    ? `<tr><td>Last ${w.mins} min</td><td>${sg(w.spot)}</td><td>${sg(w.ce)}${st(w.ce_steady)}</td><td>${sg(w.pe)}${st(w.pe_steady)}</td></tr>`
-    : `<tr><td>Last ${w.mins} min</td><td colspan="3" class="faint">collecting…</td></tr>`).join("");
-  const now = (o) => Object.entries(o).map(([k, v]) => `${k} ₹${v}`).join(" · ");
-  setHTML("pulsebox", `<h2>Premium pulse · live price action (${esc(P.at)})</h2>
-    <div class="pv t-${P.tone}">${esc(P.verdict)}</div>
-    <table class="pt"><tr><th></th><th>NIFTY pts</th><th>ITM CALL premium</th><th>ITM PUT premium</th></tr>${rows}</table>
-    <span class="kv faint">CALLs ${esc(now(P.ce))}</span><span class="kv faint">PUTs ${esc(now(P.pe))}</span>
-    <span class="kv faint">${esc(P.note)}</span>`);
+  if (P) {
+    const w = [...P.windows].reverse().find((z) => z.ready);
+    const k = P.tone === "ce" ? "green" : P.tone === "pe" ? "red" : P.tone === "chop" ? "choppy" : "neutral";
+    const v = P.tone === "ce" ? "CALL side" : P.tone === "pe" ? "PUT side" : P.tone === "chop" ? "🌀 Stuck" : P.tone === "idle" ? "⏳ Collecting" : "Mixed";
+    out.push(tile(k, `Premium pulse · ${esc(P.at)}`, v,
+      (w ? `<div>${w.mins} min: NIFTY ${pts(w.spot)}</div><div>ITM CALL ${pts(w.ce)} · PUT ${pts(w.pe)}</div>` : "") +
+      `<div class="faint">Info only, not tested yet</div>`));
+  }
+  setHTML("tiles", out.join(""));
 }

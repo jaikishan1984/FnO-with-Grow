@@ -80,3 +80,6 @@ Price action (user, 2026-12-09): `price_action` in rules.yaml: entry 5m candle c
 AND its last 3 one-minute candles (`candles_1m`, Groww interval 1) moved with the trade, else watch only (60 days: 77% → 85–88%,
 losses 9 → 3–4). Premium pulse (`app/pulse.py`): 3 ITM CE + 3 ITM PE premiums vs spot every 10 s, 1/5/15-min verdict,
 display only, samples saved to data/pulse/<date>.jsonl for later testing.
+Top tiles (user, 2026-12-09: short page, small rounded tiles, 2 per row): 9:15–9:30, 9:15–10:30, then one tile per hour
+10:30–11:30 … 13:30–14:30 (`hours` in /api/state: TRENDY GREEN/RED ≥ 35% net/range, NEUTRAL 20–35%, CHOPPY < 20%, 15-min
+confirmation, trades taken in that hour), plus the premium pulse. No hourly tiles after 14:30.
