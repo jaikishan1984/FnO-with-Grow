@@ -978,9 +978,58 @@ def first_hour_box(t: float, rules: dict) -> dict | None:
         advice = ("15-min chart confirms: trend trades on this side are favoured." if agree15 == 2 else
                   "15-min chart only partly confirms: trade the rules, size carefully." if agree15 == 1 else
                   "15-min chart does NOT confirm yet: be careful.")
-    return {"done": done, "verdict": verdict, "advice": advice, "net": round(net, 1), "range": round(rng, 1),
+    reason = _hour_reason("choppy" if choppy else ("green" if net > 0 else "red"), net, rng) if done else None
+    return {"done": done, "verdict": verdict, "advice": advice, "reason": reason, "net": round(net, 1), "range": round(rng, 1),
             "efficiency": round(eff, 2), "need": float(cc.get("min_efficiency", 0.35)), "green5": green5, "n5": len(c5),
             "green15": green15, "n15": len(c15), "st15": st15, "high": hi, "low": lo, "at": cc.get("at", "10:30")}
+
+
+def _hour_reason(kind: str, net: float, rng: float) -> str:
+    """One plain sentence (user, 2026-12-09: keep it simple, why trendy / neutral / choppy). **x** = bold."""
+    if kind in ("green", "red"):
+        return (f"NIFTY {'rose' if net > 0 else 'fell'} **{abs(net):.0f} pts** and kept most of its **{rng:.0f}-pt** swing "
+                f"({abs(net) / rng:.0%}) → **clear trend {'up' if net > 0 else 'down'}**")
+    if kind == "neutral":
+        return (f"NIFTY ended only **{net:+.0f} pts** after a **{rng:.0f}-pt** swing ({abs(net) / rng:.0%}) "
+                f"→ **slow drift, no clear trend**")
+    return (f"NIFTY swung **{rng:.0f} pts** up and down but ended just **{net:+.0f} pts** "
+            f"({abs(net) / rng if rng else 0:.0%}) → **choppy, no direction**")
+
+
+def _short_why(why: str) -> str:
+    w = why or ""
+    if "CHOPPY" in w:
+        return "choppy day (no counted trades after 10:30)"
+    if "PRICE ACTION" in w:
+        return "weak price action on the entry candle"
+    if "already open" in w:
+        return "a trade was already open"
+    if "entry window" in w or "after the" in w:
+        return "outside the entry window"
+    return w[:60]
+
+
+def _trade_line(r: dict) -> str:
+    side = "CALL" if r["side"] == "CE" else "PUT"
+    res = ("open" if r.get("status") == "open" else
+           f"{'won' if (r.get('pnl_inr') or 0) > 0 else 'lost'} ₹{abs(r.get('pnl_inr') or 0):,.0f}")
+    if r["kind"] == "watched":
+        return f"👁 {r['in']} {side}: watched only, not counted ({res})"
+    return f"✅ {r['in']} {side}: taken, **{res}**"
+
+
+def _why_no_signal(a: str, b: str, rows: list, rules: dict, t: float) -> str:
+    """Why the hour produced no counted trade, in plain words."""
+    nt = [x for x in ((S.get("catchup") or {}).get("not_taken") or []) if a <= (x.get("time") or "") < b]
+    if nt:
+        whys = sorted({_short_why(x.get("why")) for x in nt})
+        return f"Setups appeared but were not counted: **{'; '.join(whys)}**"
+    if rows:
+        return None  # the watched trades' own lines already say "watched only, not counted"
+    ch = day_choppy(t, rules)
+    if ch and ch["choppy"] and a >= ch["at"]:
+        return "**Choppy day**: no counted trades after 10:30, and no setup formed to watch"
+    return "**No setup formed**: no 5-min candle met all conditions of P1 (strong dip in a trend) or P3 (calm pullback)"
 
 
 HOURS = (("10:30", "11:30"), ("11:30", "12:30"), ("12:30", "13:30"), ("13:30", "14:30"))
@@ -1020,7 +1069,11 @@ def hour_boxes(t: float, rules: dict, tl: dict | None) -> list[dict]:
             conf = "15-min confirms" if agree * 2 > len(c15) else "15-min doesn't confirm"
         rows = [r for r in (tl or {}).get("rows", []) if r.get("in") and a <= r["in"] < b]
         taken = [r for r in rows if r["kind"] != "watched"]
-        out.append({"from": a, "to": b, "done": t >= tb, "kind": kind, "verdict": verdict, "net": round(net, 1),
+        reason, why_no = _hour_reason(kind, net, rng), None
+        if not taken:
+            why_no = _why_no_signal(a, b, rows, rules, t)
+        out.append({"reason": reason, "why_no": why_no, "trade_lines": [_trade_line(r) for r in rows],
+                    "from": a, "to": b, "done": t >= tb, "kind": kind, "verdict": verdict, "net": round(net, 1),
                     "range": round(rng, 1), "eff": round(eff, 2), "green5": sum(x["c"] > x["o"] for x in c5), "n5": len(c5),
                     "green15": g15, "n15": len(c15), "confirm": conf,
                     "trades": len(taken), "wins": sum((r.get("pnl_inr") or 0) > 0 and r.get("status") == "closed" for r in taken),

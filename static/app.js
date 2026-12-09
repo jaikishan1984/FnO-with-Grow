@@ -282,28 +282,28 @@ function renderTiles() {
   const o = S.opening;
   if (o) {
     const v = o.verdict ? esc(o.verdict.replace(" · no clear side", "")) : "⏳ at 9:30";
+    const side = !o.verdict ? "" : o.side === "CE" ? "→ <b>CALL side leads</b>" : o.side === "PE" ? "→ <b>PUT side leads</b>" : "→ <b>no clear side</b>";
     out.push(tile(kindOf(o.verdict), `9:15 – 9:30${o.done ? "" : " · live"}`, v,
-      `<div>Move ${pts(o.move)} · range <b>${o.range}</b></div>
-       ${o.verdict ? `<div>CALL <b>${o.ce}/${o.total}</b> · PUT <b>${o.pe}/${o.total}</b></div>` : ""}`));
+      `<div class="why">NIFTY ${o.move >= 0 ? "rose" : "fell"} <b>${Math.abs(o.move).toFixed(0)} pts</b> in a <b>${o.range.toFixed(0)}-pt</b> swing.
+       ${o.verdict ? `Indicators: <b>${o.ce}</b> of ${o.total} for CALL, <b>${o.pe}</b> for PUT ${side}` : ""}</div>`));
   }
+  const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   const h = S.first_hour;
   if (h) {
-    const st = h.st15 === 1 ? "↑" : h.st15 === -1 ? "↓" : "—";
     out.push(tile(h.done ? kindOf(h.verdict) : "wait", `9:15 – ${esc(h.at)}${h.done ? "" : " · live"}`,
       h.verdict ? esc(h.verdict.replace(" DAY", "").replace(" (CALL side)", "").replace(" (PUT side)", "")) : `⏳ at ${esc(h.at)}`,
-      `<div>Move ${pts(h.net)} in <b>${h.range}</b> · <b>${Math.round(h.efficiency * 100)}%</b></div>
-       <div>15m green <b>${h.green15}/${h.n15}</b> · ST <b>${st}</b></div>
-       ${h.done ? `<div class="faint">${h.verdict && /CHOPPY/.test(h.verdict) ? "No counted trades after 10:30" : esc(h.advice.split(":")[0])}</div>` : ""}`));
+      h.done ? `<div class="why">${bold(h.reason)}</div>
+        <div class="tr">${/CHOPPY/.test(h.verdict || "") ? "<b>No counted trades after 10:30</b>" : "Trades allowed for the rest of the day"}</div>`
+             : `<div class="why">NIFTY so far ${pts(h.net)} in a <b>${h.range}</b>-pt swing</div>`));
   }
   for (const x of S.hours || []) {
-    const trades = x.trades
-      ? `<div class="tr">${x.trades} trade${x.trades > 1 ? "s" : ""} · ${x.wins}W ${x.losses}L · ${pts(x.pnl)}${x.labels.length ? ` <span class="faint">${x.labels.join(", ")}</span>` : ""}</div>`
-      : `<div class="tr faint">No trades${x.watched ? ` · ${x.watched} watched` : ""}</div>`;
-    out.push(tile(x.kind, `${x.from} – ${x.to}${x.done ? "" : " · live"}`, esc(x.verdict),
-      `<div>Move ${pts(x.net)} in <b>${x.range}</b> · <b>${Math.round(x.eff * 100)}%</b></div>
-       <div>5m green <b>${x.green5}/${x.n5}</b>${x.n15 ? ` · 15m <b>${x.green15}/${x.n15}</b>` : ""}</div>
-       ${x.confirm ? `<div class="faint">${esc(x.confirm)}</div>` : ""}${trades}`));
+    const body = x.kind === "wait" ? `<div class="why faint">First candle forming…</div>`
+      : `<div class="why">${bold(x.reason)}</div>
+         <div class="tr">${x.trade_lines.length ? x.trade_lines.map((l) => `<div>${bold(l)}</div>`).join("") : ""}${x.why_no ? `<div>${bold(x.why_no)}</div>` : ""}</div>`;
+    out.push(tile(x.kind, `${x.from} – ${x.to}${x.done ? "" : " · live"}`, esc(x.verdict), body));
   }
+  out.push(`<div class="legend">How each hour is judged: how much of its up-and-down swing NIFTY actually kept.
+    <b>TRENDY</b> ≥ 35% · <b>NEUTRAL</b> 20–35% · <b>CHOPPY</b> &lt; 20% (9:15–10:30: choppy &lt; 35%, the tested rule).</div>`);
   setHTML("tiles", out.join(""));
 }
 
