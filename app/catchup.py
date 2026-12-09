@@ -143,6 +143,13 @@ def _hm(ts):
     return datetime.fromtimestamp(ts, IST).strftime("%H:%M")
 
 
+def _sig_of(sigs: list[dict], p: dict) -> dict | None:
+    """The replay signal behind a replay trade (setup, watch reason, indicators, price action) for the trade review."""
+    x = min((x for x in sigs if x.get("side") == p["side"] and abs((x.get("close_time") or x.get("created", 0)) - p["opened"]) <= 360),
+            key=lambda x: abs((x.get("close_time") or x.get("created", 0)) - p["opened"]), default=None)
+    return x and {k: x.get(k) for k in ("setup", "watch_why", "strength", "price_action", "close_time")}
+
+
 def summarize(desk: Desk, now: float, live_since: float | None) -> dict:
     from .main import charges  # one place for the charges estimate
     allp = list(reversed(desk.positions))
@@ -157,7 +164,8 @@ def summarize(desk: Desk, now: float, live_since: float | None) -> dict:
                "sell_time": _hm(p["closed"]) if p["status"] == "closed" else None, "sell": p.get("exit_premium"),
                "ltp": p["ltp"], "reason": p.get("exit_reason"), "pnl_inr": p["pnl_inr"], "status": p["status"],
                "missed": is_missed(p["opened"]), "note": p.get("note"), "observed": bool(p.get("observed")), **moves(p),
-               "raw": {k: v for k, v in p.items() if k not in ("checked_to",)}}  # full position: adopted after a sleep gap
+               "raw": {k: v for k, v in p.items() if k not in ("checked_to",)},  # full position: adopted after a sleep gap
+               "sig": _sig_of(sigs, p)}
               for p in allp]
     not_taken = [{"time": _hm(x["created"]), "side": x["side"], "status": x["status"], "missed": is_missed(x["created"]),
                   "why": "; ".join(x.get("filtered_by") or x.get("blocked_by") or [x.get("skip_reason") or x["status"]])}

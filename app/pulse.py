@@ -106,8 +106,10 @@ def _steady(t0: float, t1: float, side: str, step: int) -> float | None:
     return round(abs(sum(path)) / travel, 2) if travel else None
 
 
-def _window(mins: int) -> dict:
-    now = _buf[-1]
+def _window(mins: int, at: float | None = None) -> dict:
+    now = _buf[-1] if at is None else _at(at)
+    if not now:
+        return {"mins": mins, "ready": False}
     old = _at(now["t"] - 60 * mins)
     if not old or now["t"] - old["t"] < 60 * mins * 0.9:
         return {"mins": mins, "ready": False}
@@ -181,3 +183,41 @@ def view(t: float) -> dict | None:
     return {"verdict": overall, "tone": tone, "windows": wins, "spot": now["spot"], "strikes": per,
             "ce": now["ce"], "pe": now["pe"], "at": datetime.fromtimestamp(now["t"], IST).strftime("%H:%M:%S"),
             "note": "Display only: premium history isn't available from Groww, so this isn't backtested yet (saved daily to test later)."}
+
+
+_file_cache: dict[str, tuple[int, list[dict]]] = {}
+
+
+def side_at(t: float, mins: int = 5) -> str | None:
+    """The pulse reading (ce / pe / stuck / mixed) for the `mins` window ending at time t, from today's saved samples:
+    used to review each trade after the fact (user, 2026-12-09). None when the pulse wasn't running then."""
+    global _buf
+    from .indicators import ist_date
+    day = str(ist_date(int(t)))
+    path = _path(day)
+    if _buf and _buf[0]["t"] <= t - 60 * mins:
+        use = _buf
+    elif path.exists():
+        size = path.stat().st_size
+        got = _file_cache.get(day)
+        if not got or got[0] != size:
+            rows = []
+            for line in path.read_text().splitlines():
+                try:
+                    x = json.loads(line)
+                except ValueError:
+                    continue
+                if x.get("ce") or x.get("pe"):
+                    rows.append(x)
+            _file_cache[day] = got = (size, rows)
+        use = got[1]
+    else:
+        return None
+    saved, _buf = _buf, use
+    try:
+        near = _at(t)
+        if not near or t - near["t"] > 60:
+            return None
+        return _window(mins, at=t).get("raw")
+    finally:
+        _buf = saved

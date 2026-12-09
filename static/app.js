@@ -155,30 +155,27 @@ function renderDay() {
         <div><small>Net after charges</small><b class="${x.net_after > 0 ? "pos" : x.net_after < 0 ? "neg" : ""}">${inr(x.net_after, true)}</b></div></div></div>`;
   const stats = `<div class="stats">${stat("all", "Whole day · all signals", T.all)}${stat("taken", "Taken · counted", T.taken)}
       ${stat("missed", "Missed · not taken", T.missed, T.live_since ? "desk on since " + T.live_since : "")}${stat("watched", "Watch only · not counted", T.watched)}</div>`;
-  const rows = T.rows.map((r) => {
+  const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
+  const cards = T.rows.slice().reverse().map((r) => {   // newest first
     const live = r.status === "open";
     let [kl, kc] = KIND[r.kind];
     if (r.kind === "missed" && r.why) kl = "Missed · " + r.why;
-    const qb = r.quality ? ` <span class="qb q-${r.quality}">${r.quality === "STRONG" ? "💪 STRONG" : r.quality === "WEAK" ? "⚠️ WEAK" : "NORMAL"}</span>` : "";
+    const qb = r.quality ? `<span class="qb q-${r.quality}">${r.quality === "STRONG" ? "💪 STRONG" : r.quality === "WEAK" ? "⚠️ WEAK" : "NORMAL"}</span>` : "";
     const res = live ? `<span class="eye"><i>👁</i>LIVE</span>`
       : `<span class="res ${r.pnl_inr > 0 ? "ok" : "no"}">${r.pnl_inr > 0 ? "✓ " : "✗ "}${esc((r.reason || "").replace(/ \(.*/, "") || "closed")}</span>`;
-    const nm = r.nifty_move == null ? "—" : `<b class="${r.nifty_move >= 0 ? "pos" : "neg"}">${r.nifty_move >= 0 ? "+" : ""}${Math.round(r.nifty_move)}</b>
-      <div class="faint">${Math.round(r.nifty_in)} → ${Math.round(r.nifty_out)}</div>`;
-    const op = r.option_pts == null ? "—" : `<b class="${r.option_pts >= 0 ? "pos" : "neg"}">${r.option_pts >= 0 ? "+" : ""}${fmt(r.option_pts, 1)}</b>`;
-    return `<tr class="${r.kind}${live ? " live" : ""}">
-      <td><span class="badge ${kc}">${kl}</span></td>
-      <td><b>${r.in}</b><span class="faint"> → ${r.out || "now"}</span></td>
-      <td><span class="side s-${r.side}">${r.side === "CE" ? "CALL" : "PUT"}</span> ${esc(r.contract.replace(/^NIFTY \d+ \w+ /, ""))}${qb}</td>
-      <td>₹${fmt(r.buy)} <span class="faint">→</span> ₹${fmt(r.sell)}</td>
-      <td>${op}</td><td>${nm}</td>
-      <td><b>${inr(r.money_in)}</b><div class="faint">${r.qty} qty × ₹${fmt(r.buy)}</div></td>
-      <td><b class="${r.pnl_inr > 0 ? "pos" : r.pnl_inr < 0 ? "neg" : ""}">${inr(r.pnl_inr, true)}</b></td>
-      <td title="${chTip(r.charges)}"><span class="neg2">${inr(-r.charges.total)}</span><div class="faint">STT ${inr(r.charges.stt)} · brk ${inr(r.charges.brokerage)}</div></td>
-      <td><b class="${r.net_inr > 0 ? "pos" : r.net_inr < 0 ? "neg" : ""}">${inr(r.net_inr, true)}</b></td>
-      <td>${res}</td></tr>`;
+    const op = r.option_pts == null ? "—" : `<b class="${cls(r.option_pts)}">${r.option_pts >= 0 ? "+" : ""}${fmt(r.option_pts, 1)}</b>`;
+    const nm = r.nifty_move == null ? "—" : `<b class="${cls(r.nifty_move)}">${r.nifty_move >= 0 ? "+" : ""}${Math.round(r.nifty_move)}</b>`;
+    return `<div class="tcard ${r.kind}${live ? " live" : ""}">
+      <div class="th"><span class="badge ${kc}">${kl}</span>${qb}<span class="pl ${cls(r.pnl_inr)}">${inr(r.pnl_inr, true)}</span></div>
+      <div class="th" style="margin-top:6px"><span class="tt"><span class="side s-${r.side}">${r.side === "CE" ? "CALL" : "PUT"}</span>
+        ${esc(r.contract.replace(/^NIFTY \d+ \w+ /, ""))} · ${r.in} → ${r.out || "now"}</span><span style="margin-left:auto">${res}</span></div>
+      <div class="nums"><div><small>Buy → Sell</small><b>₹${fmt(r.buy)} → ₹${fmt(r.sell)}</b></div><div><small>Option pts</small>${op}</div>
+        <div><small>NIFTY moved</small>${nm}</div><div title="${chTip(r.charges)}"><small>Net after charges</small><b class="${cls(r.net_inr)}">${inr(r.net_inr, true)}</b></div></div>
+      <ul>${(r.review || []).map((x) => `<li>${bold(x)}</li>`).join("")}</ul></div>`;
   }).join("");
   const table = T.rows.length
-    ? `<table class="tl"><tr><th>Trade</th><th>Time</th><th>Option</th><th>Buy → Sell / now</th><th>Option pts</th><th>NIFTY moved</th><th>Money in</th><th>P&amp;L</th><th>Charges</th><th>Net</th><th>Result</th></tr>${rows}</table>` + chargesTable(T)
+    ? `<div class="tcards">${cards}</div>` + chargesTable(T)
     : `<div class="empty">No setup has passed all your rules yet today.${T.replay_note ? "<br>" + esc(T.replay_note) : ""}</div>`;
   const skipped = (T.not_taken || []).map((x) => `<div class="faint">${x.time} ${x.side === "CE" ? "CALL" : "PUT"}: ${esc(x.status)}: ${esc(x.why)}</div>`).join("");
   setHTML("day", stats + table +
@@ -313,8 +310,7 @@ function renderTiles() {
 // user, 2026-12-09: conclude the day: how was the day, the trades, and 2–3 pointers (final at 15:30)
 function renderDayVerdict() {
   const D = S.day_verdict;
-  $("dayv").style.display = D ? "" : "none";
-  if (!D) return;
+  if (!D) { setHTML("dayv", `<div class="faint">⏳ Waiting for today's candles (from 9:15)…</div>`); return; }
   const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   const li = (xs) => `<ul>${xs.map((x) => `<li>${bold(x)}</li>`).join("")}</ul>`;
   $("dayv").className = "dayv k-" + D.kind;
@@ -328,8 +324,7 @@ function renderDayVerdict() {
 // user, 2026-12-09: the premium pulse is the main live box, 9:15–15:30, refreshed every 2 s, kept apart from the verdict tiles
 function renderPulse() {
   const P = S.pulse;
-  $("pulse").style.display = P ? "" : "none";
-  if (!P) return;
+  if (!P) { $("pulse").className = "pulse"; setHTML("pulse", `<div class="faint">⏳ Waiting for live premiums (9:15–15:30)…</div>`); return; }
   $("pulse").className = "pulse p-" + P.tone;
   const sg = (x) => x == null ? `<span class="faint">—</span>` : `<b class="${x > 0 ? "pos" : x < 0 ? "neg" : ""}">${x > 0 ? "+" : ""}${x}</b>`;
   const cls = { ce: "c-ce", pe: "c-pe", stuck: "c-stuck", mixed: "c-mixed" };

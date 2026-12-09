@@ -376,7 +376,11 @@ def save_report(t: float) -> str:
         clean = lambda x: x.replace("**", "")  # noqa: E731
         L[2:2] = (["## Day verdict: " + D["verdict"], clean(D["reason"]) + ".", "", "How the day went:"]
                   + [f"- {clean(x)}" for x in D["story"]] + ["", "Trades:"] + [f"- {clean(x)}" for x in D["trades"]]
-                  + ["", "What went right / wrong:"] + [f"- {clean(x)}" for x in D["pointers"]] + ["", "## Details", ""])
+                  + ["", "What went right / wrong:"] + [f"- {clean(x)}" for x in D["pointers"]] + ["", "## Trade by trade"]
+                  + [ln for r_ in tl.get("rows", []) for ln in
+                     ([f"", f"**{r_['in']} {'CALL' if r_['side'] == 'CE' else 'PUT'} {r_['contract']}** ({r_['kind']}, ₹{r_['pnl_inr']:+,})"]
+                      + [f"- {clean(x)}" for x in trade_review(r_, t, hour_boxes(t, load('rules.yaml'), tl), first_hour_box(t, load('rules.yaml')))])]
+                  + ["", "## Details", ""])
     (out / f"{name}.md").write_text("\n".join(L) + "\n")
     journal("day_report", **{k: v for k, v in r.items() if k not in ("trades", "not_taken")})
     return name
@@ -670,7 +674,7 @@ def day_timeline(t: float) -> dict:
                              "side": x["side"], "contract": x["contract"], "qty": x["qty"],
                              "in": x["buy_time"], "out": x["sell_time"], "buy": x["buy"], "sell": x["sell"] or x["ltp"],
                              "status": x["status"], "reason": x["reason"], "pnl_inr": round(x["pnl_inr"] or 0),
-                             "quality": x.get("quality"),
+                             "quality": x.get("quality"), "sig": x.get("sig"),
                              **{k: x.get(k) for k in ("option_pts", "nifty_in", "nifty_out", "nifty_move")}})
     rows = [money(r) for r in sorted(rows, key=lambda r: r["in"])]
     def tot(rs):
@@ -1059,6 +1063,113 @@ def _rs(x: float) -> str:
     return f"₹{x:+,.0f}".replace("₹+", "+₹").replace("₹-", "−₹")
 
 
+SETUP_NAME = {"trend_dip": "P1 trend dip", "calm_pullback": "P3 calm pullback", "trend_pullback": "A trend pullback",
+              "orb_breakout": "B opening-range breakout", "strong_trend": "C strong-trend pullback"}
+
+
+def _setup_name(sid: str | None) -> str:
+    if not sid:
+        return "a rules setup"
+    base = re.sub(r"_(ce|pe|call|put)$", "", sid)
+    return SETUP_NAME.get(base, base.replace("_", " "))
+
+
+def _mins(hm: str) -> int:
+    return int(hm[:2]) * 60 + int(hm[3:5])
+
+
+def _add_reviews(tl: dict | None, t: float, hours: list[dict], fh: dict | None) -> None:
+    for r in (tl or {}).get("rows", []):
+        try:
+            r["review"] = trade_review(r, t, hours, fh)
+        except Exception as e:  # noqa: BLE001 — a review must never break the page
+            r["review"] = [f"(review unavailable: {type(e).__name__})"]
+
+
+def trade_review(r: dict, t: float, hours: list[dict], fh: dict | None) -> list[str]:
+    """User, 2026-12-09: 2–3 plain pointers per trade for the end-of-day review: why it was taken (or only watched),
+    what the market and the premium pulse said at entry, and what happened, with a verdict: a normal loss inside
+    the rules, or which warning signs were there. Display only."""
+    side, word = r["side"], ("CALL" if r["side"] == "CE" else "PUT")
+    d0 = datetime.fromtimestamp(t, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    t_in = d0 + _mins(r["in"]) * 60
+    sig = min((x for x in S["desk"].signals if x.get("side") == side and abs((x.get("close_time") or x.get("created", 0)) - t_in) <= 360),
+              key=lambda x: abs((x.get("close_time") or x.get("created", 0)) - t_in), default=None) or r.get("sig")
+    out = []
+    # 1 · why
+    bits = [f"**{_setup_name((sig or {}).get('setup'))}**"]
+    st = (sig or {}).get("strength") or {}
+    if st.get("total"):
+        bits.append(f"indicators **{st.get(side, 0)} of {st['total']}** for {word}")
+    pa = (sig or {}).get("price_action") or {}
+    if pa.get("close_pos") is not None:
+        cp = pa["close_pos"]  # already measured in the trade's direction (Engine.price_action)
+        bits.append(f"entry candle {'strong' if cp >= 0.7 else 'weak'} ({cp:.0%})"
+                    + (f", 1-min candles {'with' if pa['net_1m'] >= 0 else 'against'} it" if pa.get("net_1m") is not None else ""))
+    if r["kind"] == "taken":
+        out.append("🎯 Taken: all rules passed: " + ", ".join(bits) + ".")
+    elif r["kind"] == "watched":
+        why = (sig or {}).get("watch_why") or r.get("why") or ""
+        why = re.sub(r":.*", "", why).strip().lower() or "outside the counted rules"
+        out.append(f"👁 Watched only (**{why}**), not counted: " + ", ".join(bits) + ".")
+    else:
+        out.append(f"⏸ Missed: the desk was not running; the rules would have taken it ({', '.join(bits)}).")
+    # 2 · market at entry
+    warn, good = [], []
+    h = next((x for x in hours if x["from"] <= r["in"] < x["to"] and x["kind"] != "wait"), None)
+    if h:
+        hk, hname = h["kind"], f"{h['from']}–{h['to']}"
+    elif fh and r["in"] < "10:30":
+        e = fh.get("efficiency") or 0
+        hk = ("green" if (fh.get("net") or 0) > 0 else "red") if e >= 0.35 else "neutral" if e >= 0.2 else "choppy"
+        hname = "9:15–10:30"
+    else:
+        hk, hname = None, ""
+    with_side = {"CE": "green", "PE": "red"}[side]
+    if hk:
+        label = {"green": "trending up", "red": "trending down", "neutral": "neutral", "choppy": "choppy"}[hk]
+        (good if hk == with_side else warn).append(f"{label} hour ({hname})")
+    q = r.get("quality")
+    if q == "STRONG":
+        good.append("**STRONG** label")
+    elif q == "WEAK":
+        warn.append("**WEAK** label")
+    ps = pulse.side_at(t_in, 5)
+    if ps in ("ce", "pe"):
+        (good if ps == side.lower() else warn).append(f"pulse at entry on the {'CALL' if ps == 'ce' else 'PUT'} side")
+    elif ps:
+        warn.append(f"pulse at entry {ps}")
+    if (fh and fh.get("done") and "CHOPPY" in (fh.get("verdict") or "") and r["in"] >= "10:30"
+            and "CHOPPY" not in ((sig or {}).get("watch_why") or "").upper()):
+        warn.append("choppy day")
+    parts = ([("✔ " + ", ".join(good))] if good else []) + ([("⚠ " + ", ".join(warn))] if warn else [])
+    out.append("📊 Market: " + (" · ".join(parts) if parts else "no hour verdict yet") + ".")
+    # 3 · outcome + verdict
+    if r["status"] != "closed":
+        out.append("⏳ Still running.")
+        return out
+    dur = _mins(r["out"]) - _mins(r["in"]) if r.get("out") else None
+    nm = r.get("nifty_move")
+    mv = (f", NIFTY moved {abs(nm):.0f} pts {'with' if nm >= 0 else 'against'} the trade" if nm is not None else "")
+    took = f" in {dur} min" if dur is not None else ""
+    reason = (r.get("reason") or "").lower()
+    if r["pnl_inr"] > 0:
+        res = f"✅ Target hit{took}{mv}."
+        res += (" Won even with warning signs: a good result, but riskier than it looked." if len(warn) >= 2
+                else " Everything lined up and it worked.")
+    else:
+        kind = "Stop hit" if "stop" in reason else "Closed at a loss" if "square" not in reason else "Squared off at 15:20"
+        res = f"❌ {kind}{took}{mv}."
+        if not warn:
+            res += " Everything said go: **a normal loss inside the rules, not a mistake.**"
+        elif len(warn) == 1:
+            res += f" One warning sign ({re.sub(r'[*]', '', warn[0])}); otherwise **a normal loss inside the rules.**"
+        else:
+            res += f" **Lesson:** {len(warn)} warning signs at entry; this mix loses more often."
+    out.append(res)
+    return out
+
+
 def day_verdict(t: float, rules: dict, tl: dict | None, hours: list[dict], fh: dict | None) -> dict | None:
     """User, 2026-12-09: at 15:30 conclude the day: how was the day (trendy which side / neutral / choppy, same
     'how much of the swing NIFTY kept' rule on the whole 9:15–15:30 day), the story hour by hour, every trade
@@ -1273,7 +1384,7 @@ def api_state():
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": (hb := hour_boxes(t, rules, tl)), "day_verdict": day_verdict(t, rules, tl, hb, (fh := first_hour_box(t, rules))), "opening": opening_box(t, rules), "first_hour": fh, "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": (hb := hour_boxes(t, rules, tl)), "day_verdict": day_verdict(t, rules, tl, hb, (fh := first_hour_box(t, rules))), "_rv": _add_reviews(tl, t, hb, fh), "opening": opening_box(t, rules), "first_hour": fh, "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }

@@ -95,3 +95,8 @@ Day verdict (user, 2026-12-09): 7 tiles (9:15–9:30, 9:15–10:30, hourly 10:30
 (`observe_until`), counted entries still until 14:00. `day_verdict` in /api/state + card under the tiles + day report: whole
 day 9:15–15:30 judged by the same kept-of-swing rule (TRENDY ≥ 35% with side, NEUTRAL 20–35%, CHOPPY < 20%), the hour-by-hour
 story, counted/watched/missed trades, and 2–3 rule-based pointers (each counted trade, whether the 10:30 choppy call held). Final at 15:30.
+Page order (user, 2026-12-09, one tab): 1 Today so far (day verdict) · 2 Hour by hour (tiles) · 3 Premium pulse · 4 Trades
+(action box, stats, one card per trade, newest first) · Charts. Each trade card has a 3-line review (`trade_review` in main.py,
+display only): why taken/watched (setup, indicators, entry candle, 1-min), market (that hour's verdict, quality label, pulse
+5-min reading at entry via `pulse.side_at` from data/pulse), outcome + verdict (normal loss inside the rules vs warning signs).
+Also in the day report under "Trade by trade".

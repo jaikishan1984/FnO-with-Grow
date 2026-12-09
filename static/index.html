@@ -201,6 +201,21 @@
   .dayv .dv{font-size:22px;font-weight:700;margin:2px 0 6px}
   .dayv .sec{margin-top:10px;font-size:13px;color:#8e8e93;font-weight:600}
   .dayv ul{margin:4px 0 0;padding-left:18px;font-size:14px;line-height:1.5;color:#e5e5ea}
+  .sect{margin:16px 2px -4px;font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);display:flex;justify-content:space-between;align-items:baseline}
+  .sect span{text-transform:none;letter-spacing:0;font-weight:500;font-size:12px}
+  .tcards{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  @media (max-width: 900px){.tcards{grid-template-columns:1fr}}
+  .tcard{background:var(--panel2);border-radius:16px;padding:14px 16px;border-left:4px solid var(--line)}
+  .tcard.taken{border-left-color:var(--accent)} .tcard.watched{border-left-color:var(--purple);opacity:.92} .tcard.missed{border-left-color:var(--warn)}
+  .tcard.live{box-shadow:0 0 0 1px rgba(10,132,255,.5),0 0 16px rgba(10,132,255,.18)}
+  .tcard .th{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .tcard .th .pl{margin-left:auto;font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+  .tcard .tt{font-size:16px;font-weight:600}
+  .tcard .nums{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
+  .tcard .nums small{display:block;color:var(--mute);font-size:11px}
+  .tcard .nums b{white-space:nowrap}
+  .tcard ul{margin:0;padding-left:0;list-style:none;font-size:13.5px;line-height:1.5;color:#e5e5ea}
+  .tcard li{margin:4px 0}
 </style>
 </head>
 <body>
@@ -221,17 +236,24 @@
     options move almost point-for-point with NIFTY, so a stop can cost more than planned.</span></div>
   <div id="practicebar"></div>
   <div id="gapnote" class="gapnote" style="display:none"></div>
-  <div id="pulse" class="pulse" style="display:none"></div>
-  <div id="tiles" class="tiles"></div>
-  <div id="dayv" class="dayv" style="display:none"></div>
+  <!-- page order (user, 2026-12-09): 1 day so far · 2 hour tiles · 3 premium pulse · 4 trades · charts -->
+  <div class="sect">Today so far</div>
+  <div id="dayv" class="dayv"><div class="faint">⏳ Waiting for today's candles (from 9:15)…</div></div>
+
+  <div class="sect">Hour by hour</div>
+  <div id="tiles" class="tiles"><div class="faint">⏳ The first tile appears at 9:15.</div></div>
+
+  <div class="sect">Premium pulse <span>live · every 2 s</span></div>
+  <div id="pulse" class="pulse"><div class="faint">⏳ Waiting for live premiums (9:15–15:30)…</div></div>
+
+  <div class="sect">Trades</div>
   <div id="action" class="action">Loading…</div>
   <div id="watchbox" class="watchbox" style="display:none"></div>
-
   <div class="score" id="score"></div>
-
-  <div class="card day"><h2>Today, 9:15 – 15:20</h2><div class="sub" id="daySub">Every trade your rules produced, whether the desk was on or not.</div>
+  <div class="card day"><h2>Every trade today</h2><div class="sub" id="daySub">Taken, watched and missed, each with a short review: why it was taken, what the market said, what happened.</div>
     <div id="day" class="mute">Loading…</div></div>
 
+  <div class="sect">Charts</div>
   <div class="charts">
     <div class="card"><h3><span>NIFTY 50 · 5 min (entry chart)</span><span class="mute">EMA 9 blue · 15 purple · 20 orange</span></h3><div class="chart" id="c5"></div></div>
     <div class="card"><h3><span>NIFTY 50 · 15 min (context chart)</span><span id="src15" class="mute"></span></h3><div class="chart" id="c15"></div></div>
@@ -266,6 +288,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261209t"></script>
+<script src="/static/app.js?v=20261209u"></script>
 </body>
 </html>

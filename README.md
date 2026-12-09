@@ -102,13 +102,15 @@ Tested on 60 days of Groww data (`research/README.md`): about **85% of trades re
 5. **After 15:30:** read the day report in `data/reports/<date>.md`, then stop the desk with **Ctrl+C** in the Terminal.
 
 ### Reading the screen
+The page reads top to bottom: **Today so far → Hour by hour → Premium pulse → Trades → Charts.**
 - **Top bar:** NIFTY price, date, time, data status, Stop trading button. A red **EXPIRY DAY** banner on expiry day.
 - **Premium pulse (big glowing box):** 1 / 5 / 15-minute verdicts for the ITM CALL and PUT premiums, and the overall verdict.
 - **Verdict tiles:** 9:15–9:30, 9:15–10:30, then one per hour to 15:30, and the day summary card under them. Rule: how much of its swing NIFTY kept —
   TRENDY ≥ 35%, NEUTRAL 20–35%, CHOPPY < 20%.
 - **Main box:** what the desk is doing now (watching, signal, in a trade with its STRONG/NORMAL/WEAK label, day done).
 - **Stat boxes:** CALL/PUT signals, trades taken, missed, won, lost, profit, loss, net P&L.
-- **Day table:** every trade today. 👁 flashing = running now; dimmed = watch only; highlighted = missed.
+- **Trade cards:** every trade today (newest first) with a 3-line review: why it was taken or only watched, what the market
+  and the pulse said, and what happened (a normal loss inside the rules, or which warning signs were there). 👁 = running now.
 - **Charts:** NIFTY 5-minute and 15-minute. (Data health, how-to and indicator details are hidden for now.)
 
 ---
