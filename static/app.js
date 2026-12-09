@@ -176,7 +176,7 @@ function renderDay() {
   setHTML("day", stats + table +
     `<div class="legend"><span><i class="dot k-taken"></i>Taken: the desk was on, counts in today's P&amp;L</span>
       <span><i class="dot k-missed"></i>Missed: your rules signalled it but the desk didn't take it (desk off, or rules changed during the day)</span>
-      <span><i class="dot k-watched"></i>Watch only (Wed–Fri, after 14:00, ₹ day stop or Stop button): tracked to learn from, not counted</span><span>👁 LIVE: running now</span></div>` +
+      <span><i class="dot k-watched"></i>Watch only (after 14:00, ₹ day stop or Stop button): tracked to learn from, not counted</span><span>👁 LIVE: running now</span></div>` +
     (skipped ? `<details style="margin-top:10px" ${OPEN.skip ? "open" : ""} ontoggle="OPEN.skip=this.open"><summary class="faint">Setups not traded (${T.not_taken.length})</summary>${skipped}</details>` : "") +
     (T.assumptions.length ? `<details style="margin-top:6px" ${OPEN.how ? "open" : ""} ontoggle="OPEN.how=this.open"><summary class="faint">How missed trades are calculated</summary>${T.assumptions.map((x) => `<div class="faint">• ${esc(x)}</div>`).join("")}</details>` : ""));
 }

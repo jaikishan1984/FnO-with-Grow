@@ -799,7 +799,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "title": f"EXIT — {last['exit_reason']}" if real else (f"Profit booked: +₹{last['pnl_inr']:,.0f}" if good else f"Loss booked: ₹{last['pnl_inr']:,.0f}"),
                 "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"]}
     if live and not is_market_open(t):
-        return {"tone": "idle", "title": "Market closed", "lines": ["NSE opens 9:15 on the next trading day; counted signals 9:35–14:00 on Mon/Tue (other days and 9:15–9:30 are watch only).",
+        return {"tone": "idle", "title": "Market closed", "lines": ["NSE opens 9:15 on the next trading day; signals 9:35–14:00 (9:15–9:30 is watching only).",
                 "The day's trades and report stay below."]}
     friendly = {"max trades": "You've taken today's maximum number of trades.", "loss limit": "Daily loss limit reached: stop for today.",
                 "profit target": "Daily profit target reached: well done, stop for today.", "kill switch": "You pressed “Stop trading today”. Click “Start trading again” (top right) to resume."}
@@ -822,7 +822,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "lines": [_bias_line(), f"Signals on every closed 5-min candle from {start[0]}:{start[1]:02d} to {end[0]}:{end[1]:02d}."]}
     count_days = sorted({d for x in rules.get("setups", []) if x.get("enabled", True) is not False for d in (x.get("days") or [])})
     if count_days and n.strftime("%a") not in count_days and not dry():
-        # 2026-12-09 research: the setups only reach 80% on Mon/Tue; other days are WATCH ONLY (paper-tracked, not counted)
+        # only when a setup lists `days` (watch-only on other days); the user chose every day (2026-12-09), so unused now
         return {"tone": "wait", "title": f"👁 WATCH-ONLY DAY ({n.strftime('%A')})",
                 "lines": [f"Your rules count trades only on {' / '.join(count_days)} (82% in the 60-day test; other days 65%).",
                           "Setups today are paper-tracked as observed and NOT counted in the day's P&L.", _bias_line()],
