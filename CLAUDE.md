@@ -70,3 +70,6 @@ User experience (2026-12-09): CHOPPY DAY at 10:30 (`choppy_day`: 9:15 open→10:
 counted trades after 10:30, watched only; test 69% → 77%). PCR 1.10–1.20 = scalp ±10 option pts (`chain.pcr.scalp_points`).
 Strike (fastest mode): IV < 15 or expiry day → ITM only, else ATM allowed; Greeks tie-break (delta↑ theta↓ OI↓) among
 strikes within 1 NIFTY pt of the fastest. 15-min chart shown as info only (didn't help as a filter).
+Dashboard verdicts (user, 2026-12-09): box 1 = 9:15–9:30 opening result (day bias); box 2 = first hour 9:15–10:30:
+TRENDY GREEN / TRENDY RED / CHOPPY from the tested 5-min choppy rule, with 15-min candles + Supertrend as confirmation
+(`first_hour` in /api/state). Both are fixed once decided; the live box below shows the current trend and trades.

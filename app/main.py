@@ -904,6 +904,48 @@ def day_choppy(t: float, rules: dict) -> dict | None:
     return Engine(rules).choppy({"5m": Series(c5, rules)}, idx)
 
 
+def first_hour_box(t: float, rules: dict) -> dict | None:
+    """User, 2026-12-09: a second fixed verdict for 9:15–10:30: TRENDY GREEN / TRENDY RED / CHOPPY.
+    5-min: the tested choppy rule (net move 9:15 open → 10:30 close vs the hour's high–low range) and the direction;
+    15-min: the 5 fifteen-minute candles 9:15–10:30 + 15-min Supertrend at 10:30 as the confirmation."""
+    cc = rules.get("choppy_day", {})
+    n_c = int(cc.get("candles", 15))
+    day = ist_date(int(t))
+    c5 = [b for b in (S["candles"].get("5m") or []) if ist_date(b["t"]) == day and b["t"] + 300 <= t][:n_c]
+    if not c5:
+        return None
+    done = len(c5) == n_c
+    net = c5[-1]["c"] - c5[0]["o"]
+    hi, lo = max(b["h"] for b in c5), min(b["l"] for b in c5)
+    rng = hi - lo
+    eff = abs(net) / rng if rng else 0.0
+    green5 = sum(b["c"] > b["o"] for b in c5)
+    end_t = c5[0]["t"] + n_c * 300  # 10:30
+    all15 = [b for b in (S["candles"].get("15m") or []) if b["t"] + 900 <= min(t, end_t)]
+    c15 = [b for b in all15 if ist_date(b["t"]) == day]
+    green15 = sum(b["c"] > b["o"] for b in c15)
+    st15 = Series(all15, rules).get("supertrend_dir")[-1] if len(all15) > 20 else None
+    side = "CE" if net > 0 else "PE"
+    agree15 = None
+    if c15:
+        votes = (green15 - (len(c15) - green15)) * (1 if side == "CE" else -1)
+        agree15 = (votes > 0) + ((st15 or 0) * (1 if side == "CE" else -1) > 0)  # 0, 1 or 2 of 2
+    choppy = eff < float(cc.get("min_efficiency", 0.35))
+    if not done:
+        verdict, advice = None, f"Watching: verdict at {cc.get('at', '10:30')}."
+    elif choppy:
+        verdict = "🌀 CHOPPY DAY"
+        advice = "No clear trend in the first hour: consider not trading today (the desk takes no new counted trades)."
+    else:
+        verdict = "📈 TRENDY DAY · GREEN (CALL side)" if side == "CE" else "📉 TRENDY DAY · RED (PUT side)"
+        advice = ("15-min chart confirms: trend trades on this side are favoured." if agree15 == 2 else
+                  "15-min chart only partly confirms: trade the rules, size carefully." if agree15 == 1 else
+                  "15-min chart does NOT confirm yet: be careful.")
+    return {"done": done, "verdict": verdict, "advice": advice, "net": round(net, 1), "range": round(rng, 1),
+            "efficiency": round(eff, 2), "need": float(cc.get("min_efficiency", 0.35)), "green5": green5, "n5": len(c5),
+            "green15": green15, "n15": len(c15), "st15": st15, "high": hi, "low": lo, "at": cc.get("at", "10:30")}
+
+
 def line_15m(t: float, rules: dict) -> str:
     """User's experience: look at the 15-min chart too. Shown for context only (60-day test: as a filter it didn't help)."""
     c15 = [b for b in (S["candles"].get("15m") or []) if b["t"] + 900 <= t]
@@ -979,7 +1021,7 @@ def api_state():
         "guardrails": guard,
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "opening": opening_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "opening": opening_box(t, rules), "first_hour": first_hour_box(t, rules), "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }

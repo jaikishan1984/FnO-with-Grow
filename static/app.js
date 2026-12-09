@@ -45,6 +45,7 @@ async function loadCandles(tf) {
 // ── the big "what to do now" box ──
 function renderAction() {
   renderOpening();
+  renderFirstHour();
   const g = S.guide;
   let btns = "";
   if (g.tone === "signal") {
@@ -276,4 +277,19 @@ function renderOpening() {
     ${o.verdict ? `<span class="kv">CALL <b>${o.ce}/${o.total}</b> · PUT <b>${o.pe}/${o.total}</b> indicators</span>` : ""}
     <span class="kv">Open <b>${n(o.open)}</b> → ${o.done ? "9:30" : "now"} <b>${n(o.close)}</b> (${mv} pts)</span>
     <span class="kv">High <b>${n(o.high)}</b> · Low <b>${n(o.low)}</b> · Range <b>${o.range}</b> pts</span>`);
+}
+
+// user, 2026-12-09: second verdict, 9:15–10:30: trendy GREEN / trendy RED / choppy (5-min rule + 15-min confirmation)
+function renderFirstHour() {
+  const h = S.first_hour;
+  $("hourbox").style.display = h ? "" : "none";
+  if (!h) return;
+  const mv = h.net > 0 ? `<b class="pos">+${h.net}</b>` : h.net < 0 ? `<b class="neg">${h.net}</b>` : `<b>${h.net}</b>`;
+  const st = h.st15 === 1 ? "↑ up" : h.st15 === -1 ? "↓ down" : "—";
+  setHTML("hourbox", `<h2>First hour 9:15 – ${esc(h.at)} ${h.done ? "· verdict (fixed for the day)" : "· watching, verdict at " + esc(h.at)}</h2>
+    <span class="verdict">${h.verdict ? esc(h.verdict) : "⏳ deciding at " + esc(h.at)}</span>
+    <span class="kv">5-min: moved ${mv} pts in a <b>${h.range}</b>-pt range = <b>${Math.round(h.efficiency * 100)}%</b>
+      (trendy ≥ ${Math.round(h.need * 100)}%) · green candles <b>${h.green5}/${h.n5}</b></span>
+    <span class="kv">15-min: green candles <b>${h.green15}/${h.n15}</b> · Supertrend <b>${st}</b></span>
+    <span class="kv">${esc(h.advice)}</span>`);
 }
