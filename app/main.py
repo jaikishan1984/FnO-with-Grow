@@ -943,10 +943,11 @@ def first_hour_box(t: float, rules: dict) -> dict | None:
     cc = rules.get("choppy_day", {})
     n_c = int(cc.get("candles", 15))
     day = ist_date(int(t))
-    c5 = [b for b in (S["candles"].get("5m") or []) if ist_date(b["t"]) == day and b["t"] + 300 <= t][:n_c]
-    if not c5:
+    # tile appears at 9:30 (after the opening tile) and follows the live candle until its verdict at 10:30
+    c5 = [b for b in (S["candles"].get("5m") or []) if ist_date(b["t"]) == day and b["t"] <= t][:n_c]
+    if not c5 or t < c5[0]["t"] + 900:
         return None
-    done = len(c5) == n_c
+    done = len(c5) == n_c and c5[-1]["t"] + 300 <= t
     net = c5[-1]["c"] - c5[0]["o"]
     hi, lo = max(b["h"] for b in c5), min(b["l"] for b in c5)
     rng = hi - lo
@@ -989,12 +990,18 @@ def hour_boxes(t: float, rules: dict, tl: dict | None) -> list[dict]:
     d0 = datetime.fromtimestamp(t, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     mins = lambda hhmm: int(hhmm[:2]) * 60 + int(hhmm[3:])  # noqa: E731
     out = []
+    if not any(ist_date(x["t"]) == day for x in (S["candles"].get("5m") or [])):
+        return out  # candles not loaded yet (e.g. just restarted)
     for a, b in HOURS:
         ta, tb = d0 + mins(a) * 60, d0 + mins(b) * 60
-        if t < ta + 300:
+        if t < ta:
             break
-        c5 = [x for x in (S["candles"].get("5m") or []) if ta <= x["t"] < tb and x["t"] + 300 <= t and ist_date(x["t"]) == day]
+        # appears the moment its hour starts and follows the forming candle live (user, 2026-12-09)
+        c5 = [x for x in (S["candles"].get("5m") or []) if ta <= x["t"] < tb and x["t"] <= t and ist_date(x["t"]) == day]
         if not c5:
+            out.append({"from": a, "to": b, "done": False, "kind": "wait", "verdict": "⏳ starting", "net": 0, "range": 0,
+                        "eff": 0, "green5": 0, "n5": 0, "green15": 0, "n15": 0, "confirm": None, "trades": 0, "wins": 0,
+                        "losses": 0, "pnl": 0, "watched": 0, "labels": []})
             continue
         c15 = [x for x in (S["candles"].get("15m") or []) if ta <= x["t"] < tb and x["t"] + 900 <= t]
         net = c5[-1]["c"] - c5[0]["o"]

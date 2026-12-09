@@ -65,7 +65,7 @@
   .score { display:grid; grid-template-columns: repeat(8, 1fr); gap:10px; }
   .tile { background:var(--panel); border:none; border-radius:14px; padding:12px 14px; }
   .tile small { color:var(--mute); font-size:12px; display:block; }
-  .tile b { font-size:22px; font-variant-numeric:tabular-nums; }
+  .tile b { font-size:clamp(16px,4.4vw,24px); font-weight:700; display:block; margin-top:4px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .pos { color:var(--up); } .neg { color:var(--down); }
   .card { background:var(--panel); border:none; border-radius:18px; padding:16px 18px; }
   .card h3 { margin:0 0 12px; font-size:13px; font-weight:600; letter-spacing:0; color:var(--mute); display:flex; justify-content:space-between; }
@@ -110,6 +110,9 @@
   .empty { text-align:center; color:var(--mute); padding:28px 0; }
   .money { display:flex; gap:14px; margin-top:10px; padding-top:9px; border-top:1px solid var(--line); font-size:13px; font-variant-numeric:tabular-nums; }
   .money small { display:block; color:var(--mute); font-size:11px; }
+  .stat { min-width:0; } .stat b { white-space:nowrap; }
+  .money b { font-size:15px !important; display:block; white-space:nowrap; margin:0; }
+  @media (max-width: 600px) { .stats { grid-template-columns:1fr; } }
   .neg2 { color:#ff9f95; }
   details.chg { margin-top:14px; background:var(--panel2); border-radius:14px; padding:10px 14px; }
   details.chg summary { cursor:pointer; font-weight:600; font-size:14px; }
@@ -152,16 +155,16 @@
   .pt{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}.pt td,.pt th{padding:3px 6px;text-align:right}.pt th:first-child,.pt td:first-child{text-align:left}
   .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}
   @media (min-width:1100px){.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
-  .tile{background:var(--card,#1c1c1e);border:1px solid rgba(255,255,255,.08);border-radius:20px;padding:12px 14px;
+  .vtile{background:var(--card,#1c1c1e);border:1px solid rgba(255,255,255,.08);border-radius:20px;padding:12px 14px;
         font-size:12.5px;line-height:1.45;color:#c7c7cc;min-height:120px}
-  .tile h3{margin:0 0 4px;font-size:11px;font-weight:600;color:#8e8e93;text-transform:uppercase;letter-spacing:.05em}
-  .tile .v{font-size:16px;font-weight:700;color:#fff;margin-bottom:4px}
-  .tile b{color:#fff;font-weight:600;font-size:inherit !important;display:inline}.tile b.pos{color:#30d158}.tile b.neg{color:#ff453a}.tile .faint{color:#8e8e93}
-  .tile.k-green{border-color:rgba(48,209,88,.45)}.tile.k-green .v{color:#30d158}
-  .tile.k-red{border-color:rgba(255,69,58,.45)}.tile.k-red .v{color:#ff453a}
-  .tile.k-choppy{border-color:rgba(255,159,10,.4)}.tile.k-choppy .v{color:#ff9f0a}
-  .tile.k-wait{opacity:.75}
-  .tile .tr{margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.07)}
+  .vtile h3{margin:0 0 4px;font-size:11px;font-weight:600;color:#8e8e93;text-transform:uppercase;letter-spacing:.05em}
+  .vtile .v{font-size:16px;font-weight:700;color:#fff;margin-bottom:4px}
+  .vtile b{color:#fff;font-weight:600;font-size:inherit !important;display:inline}.vtile b.pos{color:#30d158}.vtile b.neg{color:#ff453a}.vtile .faint{color:#8e8e93}
+  .vtile.k-green{border-color:rgba(48,209,88,.45)}.vtile.k-green .v{color:#30d158}
+  .vtile.k-red{border-color:rgba(255,69,58,.45)}.vtile.k-red .v{color:#ff453a}
+  .vtile.k-choppy{border-color:rgba(255,159,10,.4)}.vtile.k-choppy .v{color:#ff9f0a}
+  .vtile.k-wait{opacity:.75}
+  .vtile .tr{margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.07)}
   .pulse{margin:12px 0;padding:16px 18px;border-radius:24px;border:2px solid #0a84ff;
          background:linear-gradient(135deg,rgba(10,132,255,.18),rgba(94,92,230,.12));box-shadow:0 0 24px rgba(10,132,255,.25)}
   .pulse.p-ce{border-color:#30d158;background:linear-gradient(135deg,rgba(48,209,88,.2),rgba(48,209,88,.06));box-shadow:0 0 24px rgba(48,209,88,.25)}
@@ -248,6 +251,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261209l"></script>
+<script src="/static/app.js?v=20261209o"></script>
 </body>
 </html>

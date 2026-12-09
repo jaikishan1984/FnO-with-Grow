@@ -274,7 +274,7 @@ setInterval(tickAll, 1500);
 function renderTiles() {
   const pts = (x) => x == null ? "—" : `<b class="${x > 0 ? "pos" : x < 0 ? "neg" : ""}">${x > 0 ? "+" : ""}${x}</b>`;
   const kindOf = (v) => !v ? "wait" : /GREEN/.test(v) ? "green" : /RED/.test(v) ? "red" : /CHOPPY/.test(v) ? "choppy" : "neutral";
-  const tile = (k, head, verdict, body) => `<div class="tile k-${k}"><h3>${head}</h3><div class="v">${verdict}</div>${body}</div>`;
+  const tile = (k, head, verdict, body) => `<div class="vtile k-${k}"><h3>${head}</h3><div class="v">${verdict}</div>${body}</div>`;
   const out = [];
   const o = S.opening;
   if (o) {
