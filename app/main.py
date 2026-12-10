@@ -1426,6 +1426,21 @@ def day_info(t: float, rules: dict) -> dict:
     return {"date": str(d), "label": d.strftime("%a, %-d %b %Y"), "expiry_day": expiry_day, "expiry": str(exp) if exp else None}
 
 
+def day_levels(t: float) -> dict | None:
+    """User, 2026-12-10: under the spot price: yesterday's high / close / low and today's open (Groww 5-min index
+    candles; close = last candle's close, which can differ by a few points from NSE's official 30-min-average close)."""
+    day = ist_date(int(t))
+    c5 = [b for b in (S["candles"].get("5m") or []) if b["t"] <= t]
+    prev = [b for b in c5 if ist_date(b["t"]) < day]
+    if not prev:
+        return None
+    pd = ist_date(prev[-1]["t"])
+    pb = [b for b in prev if ist_date(b["t"]) == pd]
+    tb = [b for b in c5 if ist_date(b["t"]) == day]
+    return {"prev_day": pd.strftime("%a %-d %b"), "prev_high": max(b["h"] for b in pb), "prev_low": min(b["l"] for b in pb),
+            "prev_close": pb[-1]["c"], "today_open": tb[0]["o"] if tb else None}
+
+
 @app.get("/api/state")
 def api_state():
     guard, rules = effective_guard(), load("rules.yaml")
@@ -1443,7 +1458,7 @@ def api_state():
         "now": t, "feed": p.name, "dry_run": dry(), "day": day_info(t, rules),
         "dry": {"scenario": m.scenario, "speed": m.clock.speed, "support": m.support,
                 "resistance": m.resistance, "paused": m.clock.frozen is not None} if dry() else None,
-        "market_open": is_market_open(t),
+        "market_open": is_market_open(t), "levels": day_levels(t),
         "auth": oauth.status(),
         "status": S["status"], "error": S["error"], "last_update": S["last_update"],
         "spot": (S["chain"] or {}).get("spot") or (c5[-1]["c"] if c5 else None),

@@ -101,6 +101,8 @@ Page order (user, 2026-12-09, one tab): 1 Today so far (day verdict) · 2 Hour b
 display only): why taken/watched (setup, indicators, entry candle, 1-min), market (that hour's verdict, quality label, pulse
 5-min reading at entry via `pulse.side_at` from data/pulse), outcome + verdict (normal loss inside the rules vs warning signs).
 Also in the day report under "Trade by trade".
+Levels row (user, 2026-12-10): under the header spot: yesterday high / close / low + today open (`levels` in /api/state,
+from Groww 5-min index candles) with spot's distance from each.
 Live tiles (user, 2026-12-10): no bare timers. 9:15–10:30 box: observing until 9:45, then a running "so far" verdict
 (`live_verdict`, same 35% rule, 9:15 → now), final at 10:30 (the choppy-day rule still uses only the final). Hourly boxes:
 observing for their first 15 min (`observing`), then "<verdict> so far", final at the hour's end. Display only.

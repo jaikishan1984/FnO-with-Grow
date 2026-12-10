@@ -22,6 +22,12 @@
   .pill.ok { color:var(--up); border-color:#1d4d47; } .pill.bad { color:var(--down); border-color:#5a2726; }
   .pill.practice { color:#fff; background:var(--purple); border-color:var(--purple); font-weight:600; }
   .spacer { flex:1; }
+  .levels { display:flex; gap:8px; flex-wrap:wrap; margin-top:-6px; }
+  .levels:empty { display:none; }
+  .lv { background:var(--panel); border-radius:12px; padding:6px 12px; min-width:118px; }
+  .lv small { display:block; color:var(--mute); font-size:11px; }
+  .lv b { font-size:16px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .lv i { font-style:normal; font-size:11px; margin-left:6px; color:var(--mute); font-variant-numeric:tabular-nums; }
   .date { font-size:15px; font-weight:600; padding:4px 12px; border-radius:999px; background:var(--panel2); }
   .expiry { display:flex; align-items:center; gap:18px; border-radius:18px; padding:16px 22px;
             background:linear-gradient(90deg, rgba(255,159,10,.22), rgba(255,69,58,.14)); border:1.5px solid rgba(255,159,10,.6); }
@@ -238,6 +244,8 @@
     <button id="authBtn" class="primary" style="display:none">Connect Groww</button>
     <button class="danger" id="killBtn" title="Stop all new trades today">■ Stop trading today</button>
   </header>
+  <!-- user, 2026-12-10: yesterday's high / close / low and today's open, right under the spot price -->
+  <div class="levels" id="levels"></div>
 
   <div id="expiry" class="expiry" style="display:none"><b>EXPIRY DAY</b>
     <span>NIFTY weekly options expire today. Be extra careful taking a trade: the market can be very volatile, and in-the-money
@@ -298,6 +306,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261210b"></script>
+<script src="/static/app.js?v=20261210c"></script>
 </body>
 </html>

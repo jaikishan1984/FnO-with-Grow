@@ -200,6 +200,7 @@ async function refresh() {
   if (!r.ok) { $("feed").textContent = "desk error · retrying"; $("feed").className = "pill bad"; return false; }  // not a Groww login problem
   try { S = await r.json(); } catch { $("feed").textContent = "desk error · retrying"; $("feed").className = "pill bad"; return false; }
   $("price").textContent = fmt(S.spot);
+  renderLevels();
   $("clock").textContent = new Date((S.now + IST) * 1000).toISOString().slice(11, 16) + " IST";
   if (S.day) { $("date").textContent = S.day.label; $("expiry").style.display = S.day.expiry_day ? "" : "none"; }
   if (S.dry_run) { $("feed").textContent = "PRACTICE (scripted data)" + (S.auto ? " · AUTO" : ""); $("feed").className = "pill practice"; }
@@ -316,4 +317,18 @@ function renderPulse() {
     <div class="pcells">${cells}</div>
     <div class="sides">${side("CALL", "pos", P.strikes && P.strikes.ce)}${side("PUT", "neg", P.strikes && P.strikes.pe)}</div>
     <div class="foot">Prices every 2 s, 9:15–15:30. A timeframe changes its verdict only after the new reading holds (1 min: 10 s, 5 min: 20 s, 15 min: 40 s). ALL GREEN / ALL RED only when all three agree. Info only: not backtested yet.</div>`);
+}
+
+
+// user, 2026-12-10: yesterday's high / close / low and today's open under the spot, with how far the spot is from each
+function renderLevels() {
+  const L = S.levels;
+  if (!L) { setHTML("levels", ""); return; }
+  const lv = (name, v) => {
+    const d = v != null && S.spot != null ? S.spot - v : null;
+    const rel = d == null ? "" : `<i class="${d > 0 ? "pos" : d < 0 ? "neg" : ""}">spot ${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(0)}</i>`;
+    return `<div class="lv"><small>${name}</small><b>${v == null ? "—" : fmt(v)}</b>${rel}</div>`;
+  };
+  setHTML("levels", lv(`Yesterday high · ${esc(L.prev_day)}`, L.prev_high) + lv("Yesterday close", L.prev_close)
+    + lv("Yesterday low", L.prev_low) + lv("Today open", L.today_open));
 }
