@@ -35,6 +35,11 @@ Data comes only from **Groww's official MCP server** (you log in with your own G
 - On the desk, click **Connect Groww** and log in on groww.in with **your own** account.
 - Your Groww login and all your data stay on your PC (folders `.secrets` and `data` inside `FnO-with-Grow`).
 
+**5. Live trading (real orders, optional)**
+- Needs your own **Groww Trade API** subscription (groww.in → Trading APIs).
+- On the desk click the orange **⚡ Set up LIVE trading** button (top, next to Connect Groww), paste your TOTP token,
+  TOTP secret and the IP you registered on Groww, click **Test connection**, then **Switch LIVE ON** when you're ready.
+
 **Every day after that**
 - Open the `FnO-with-Grow` folder (it's in `C:\Users\<your name>\`) and **double-click `run.bat`**.
 - Keep the black window open while you use the desk. Close it to stop the desk.

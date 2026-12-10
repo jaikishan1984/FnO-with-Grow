@@ -330,8 +330,8 @@ function renderLive() {
   const L = S.live; const chip = $("livechip"), ban = $("livebanner");
   if (!L || !chip) return;
   const ipBad = L.ip_ok === false;
-  chip.textContent = L.on ? (ipBad ? "LIVE · IP changed ⚠" : "🔴 LIVE") : (L.configured ? "Live: off" : "Live: set up");
-  chip.className = "livechip" + (L.on ? (ipBad ? " warn" : " on") : "");
+  chip.textContent = L.on ? (ipBad ? "LIVE · IP changed ⚠" : "🔴 LIVE trading ON") : (L.configured ? "Live trading: OFF" : "⚡ Set up LIVE trading");
+  chip.className = "livechip" + (L.on ? (ipBad ? " warn" : " on") : (L.configured ? " off" : ""));
   const now = Date.now() / 1000;
   const msgs = [];
   (L.needs_action || []).forEach((t) => msgs.push(`⚠ CLOSE ${esc(t.symbol)} YOURSELF in the Groww app: the desk's sell was rejected.`));
