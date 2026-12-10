@@ -13,13 +13,43 @@ Data comes only from **Groww's official MCP server** (you log in with your own G
 ---
 
 
-## Windows (friend's PC)
-Needs **Python 3.10+** (python.org, tick "Add python.exe to PATH") and **Git**. In Command Prompt:
-```
-git clone https://github.com/jaikishan1984/FnO-with-Grow.git && cd FnO-with-Grow && run.bat
-```
-First run installs the packages (about a minute) and opens http://localhost:8000. Next time: double-click `run.bat`.
-Click **Connect Groww** and log in with your own Groww account. Your data and Groww login stay on your PC.
+## Set up on Windows (step by step)
+
+**1. Install Python** (one time)
+- Download Python 3.12 or newer from https://www.python.org/downloads/windows/
+- Run the installer. On the first screen **tick "Add python.exe to PATH"**, then click **Install Now**.
+
+**2. Install Git** (one time)
+- Download from https://git-scm.com/download/win and install with the default options.
+
+**3. Download the desk and start it** (one time)
+- Press the Windows key, type `cmd`, press Enter.
+- Paste this line and press Enter:
+  ```
+  git clone https://github.com/jaikishan1984/FnO-with-Grow.git && cd FnO-with-Grow && run.bat
+  ```
+- The first start installs what the desk needs (about a minute). Then the browser opens **http://localhost:8000**.
+- If Windows Firewall asks, click **Cancel** (the desk only runs on your own PC, nothing needs to come in).
+
+**4. Connect your Groww account**
+- On the desk, click **Connect Groww** and log in on groww.in with **your own** account.
+- Your Groww login and all your data stay on your PC (folders `.secrets` and `data` inside `FnO-with-Grow`).
+
+**Every day after that**
+- Open the `FnO-with-Grow` folder (it's in `C:\Users\<your name>\`) and **double-click `run.bat`**.
+- Keep the black window open while you use the desk. Close it to stop the desk.
+- Keep the PC awake during market hours (Settings → System → Power → Sleep: Never, while plugged in).
+
+**Get the latest version**
+- In `cmd`: `cd FnO-with-Grow` then `git pull`, then double-click `run.bat`.
+
+**Optional: a password for your desk**
+- In `cmd` inside the folder: `.venv\Scripts\python -m app.users add --admin` (it asks for a username and password).
+
+**If something goes wrong**
+- `'git' is not recognized` or `'python' is not recognized` → reinstall that program (for Python, tick "Add to PATH") and open a new `cmd` window.
+- `address already in use` → the desk is already running in another black window: use that one, or close it and start again.
+- Packages failed to install → delete the `.venv` folder inside `FnO-with-Grow` and double-click `run.bat` again.
 
 ## What it does
 
