@@ -20,10 +20,10 @@ from . import catchup
 from .glitches import Glitches
 from . import charges as charges_mod
 from . import chain as ch
-from . import gaps, pulse, server_mode
+from . import archive, gaps, pulse, server_mode
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
-from datetime import datetime, time as dtime
+from datetime import datetime, time as dtime, timedelta
 
 from .indicators import IST, ema, ist_date
 from .mcp_client import MCPClient, MCPError
@@ -58,7 +58,7 @@ GLITCH = Glitches()
 live = GrowwFeed("groww", GLITCH.wrap(mcp.call_tool), RealClock(), lambda: load("groww_tools.yaml"), _live_ready)
 S = {"provider": live, "mock": None, "dry_done": False, "desk": Desk().restore_today(time.time(), _day_qty()), "candles": {"5m": [], "15m": []}, "chain": None, "chain_at": 0,
      "snapshot": {}, "chain_view": None, "last_eval_bar": None, "rules_errors": [], "status": "", "error": None,
-     "last_update": None, "wake": 0}
+     "last_update": None, "wake": 0, "day": str(ist_date(int(time.time())))}
 
 
 def now() -> float:
@@ -78,6 +78,8 @@ def effective_guard() -> dict:
 
 
 async def tick() -> None:
+    if not dry():
+        rollover(time.time())
     p = S["provider"]
     ok, why = p.ready()
     S["status"] = why
@@ -133,6 +135,12 @@ async def tick() -> None:
         ccfg = rules.get("chain", {})
         S["chain_view"] = {"summary": sm, "checks": {sd: ch.checks(sd, sm, ccfg) for sd in ("CE", "PE")},
                            "band": ch.iv_band(sm["atm_iv"], ccfg, False)}
+    if not dry() and c5:
+        if not S.get("backfilled"):
+            S["backfilled"] = backfill(t)  # past days with no archive yet (e.g. the desk was off at midnight)
+        if (datetime.fromtimestamp(t, IST).time() >= dtime(15, 30) and not S.get("archived")
+                and (S.get("catchup") or {}).get("ready")):
+            S["archived"] = archive_day(t)  # today's journal goes to History at 15:30 (rewritten at midnight)
     if S["rules_errors"] or not c5:
         return
     idx, hits, snap = Engine(rules).latest(S["candles"], t)
@@ -1456,9 +1464,19 @@ def trades_page():
 
 
 @app.get("/api/trades")
-def api_trades():
-    """The trade journal page (user, 2026-12-09): every trade today in time order with its full review."""
-    rules, t = load("rules.yaml"), now()
+def api_trades(date: str | None = None):
+    """The trade journal page (user, 2026-12-09): every trade today in time order with its full review.
+    ?date=YYYY-MM-DD shows an archived day from History (user, 2026-12-10)."""
+    if date and date != S["day"]:
+        a = archive.load(date) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else None
+        if not a:
+            raise HTTPException(404, "No archive for that day (kept for 31 days)")
+        return a
+    return trades_payload(now())
+
+
+def trades_payload(t: float) -> dict:
+    rules = load("rules.yaml")
     tl = day_timeline(t)
     hb, fh = hour_boxes(t, rules, tl), first_hour_box(t, rules)
     _add_reviews(tl, t, hb, fh)
@@ -1477,6 +1495,107 @@ def api_trades():
     return {"date": datetime.fromtimestamp(t, IST).strftime("%a, %-d %b %Y"), "at": _hm(t), "rows": tl["rows"],
             "totals": {k: tl[k] for k in ("all", "taken", "missed", "watched")}, "not_taken": tl.get("not_taken", []),
             "day_verdict": day_verdict(t, rules, tl, hb, fh), "candles": [{"t": b["t"], "c": b["c"], "h": b["h"], "l": b["l"]} for b in c5]}
+
+
+def _day_end(day: str) -> float:
+    """15:35 IST on that day: everything (exits by 15:20, verdict at 15:30) is final by then."""
+    d = datetime.fromisoformat(day).replace(hour=15, minute=35, tzinfo=IST)
+    return d.timestamp()
+
+
+def archive_day(t: float) -> bool:
+    """Save the day's whole journal for the History page (user, 2026-12-10). Skips days with nothing in them."""
+    try:
+        p = trades_payload(t)
+        if not p["rows"] and not p["candles"]:
+            return True  # weekend / holiday: nothing to keep
+        rules = load("rules.yaml")
+        tl = day_timeline(t)
+        old = archive.load(str(ist_date(int(t))))
+        if old and len(old.get("rows", [])) > len(p["rows"]):
+            return True  # never replace a fuller copy (e.g. a restart before the replay finished)
+        p.update(day=str(ist_date(int(t))), archived_at=time.time(), archived=True,
+                 hours=hour_boxes(t, rules, tl), first_hour=first_hour_box(t, rules), opening=opening_box(t, rules))
+        archive.save(p["day"], p)
+        return True
+    except Exception as e:  # noqa: BLE001 — never let the archive stop the desk
+        GLITCH.fail("archive", f"{type(e).__name__}: {e}"[:300])
+        return False
+
+
+def backfill(t: float) -> bool:
+    """Rebuild archives for past days the desk never archived (it was off at midnight), from the journal, the
+    replay file data/catchup/<date>.json and the NIFTY candles already loaded (~10 sessions)."""
+    today = ist_date(int(t))
+    try:
+        archive.prune(today)  # older than 31 days: removed (also done every midnight)
+    except OSError:
+        pass
+    have = {str(ist_date(b["t"])) for b in S["candles"].get("5m") or []}
+    keep_desk, keep_cu = S["desk"], S.get("catchup")
+    try:
+        for back in range(1, archive.KEEP_DAYS + 1):
+            day = str(today - timedelta(days=back))
+            if archive.has(day) or day not in have:
+                continue
+            f = ROOT / "data" / "catchup" / f"{day}.json"
+            if not f.exists() and not (ROOT / "data" / "reports" / f"{day}.json").exists():
+                continue  # the desk didn't run that day: nothing of ours to keep
+            trades = json.loads(f.read_text()) if f.exists() else []
+            te = _day_end(day)
+            S["desk"] = Desk(journal_on=False).restore_today(te, _day_qty())
+            S["catchup"] = freeze_view(trades, day)
+            archive_day(te)
+    finally:
+        S["desk"], S["catchup"] = keep_desk, keep_cu
+    return True
+
+
+def freeze_view(trades: list[dict], day: str) -> dict:
+    """The saved replay trades of a past day, shaped like a live replay result (read only, nothing written)."""
+    qty = _day_qty()
+    out = []
+    for x in trades:
+        x = dict(x)
+        if x.get("qty") and x["qty"] != qty:
+            px = x.get("sell") if x.get("sell") is not None else x.get("ltp")
+            x["qty"], x["pnl_inr"] = qty, round((px - x["buy"]) * qty) if px is not None else 0
+        out.append(x)
+    seen = json.loads((ROOT / "data" / "live_since.json").read_text()) if (ROOT / "data" / "live_since.json").exists() else {}
+    return {"ready": True, "trades": sorted(out, key=lambda x: x["buy_time"]), "not_taken": [], "assumptions": [],
+            "live_since": _hm(seen[day]) if day in seen else None}
+
+
+def rollover(t: float) -> None:
+    """User, 2026-12-10: every morning the desk starts BLANK. At the first tick of a new IST day yesterday's journal
+    is archived (History page) and today's screen is cleared: no trades, signals, replay, pulse or notes from
+    yesterday. Data older than 31 days is deleted."""
+    today = str(ist_date(int(t)))
+    if S.get("day") == today:
+        return
+    old = S.get("day")
+    if old:
+        archive_day(_day_end(old))  # final copy of yesterday, from what the desk still holds in memory
+    S.update(day=today, desk=Desk().restore_today(t, _day_qty()), catchup=None, catchup_bar=None, gap_note=None,
+             report_saved=None, archived=None, backfilled=None, live_since_day=None, live_since=None, snapshot={},
+             last_eval_bar=None, watch=None)
+    pulse.reset()
+    try:
+        gone = archive.prune(datetime.fromtimestamp(t, IST).date())
+        if gone:
+            journal("archive_prune", removed=gone[:50])
+    except OSError as e:
+        GLITCH.fail("archive", f"prune: {e}"[:300])
+
+
+@app.get("/history", response_class=HTMLResponse)
+def history_page():
+    return FileResponse(ROOT / "static" / "history.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/history")
+def api_history():
+    return archive.history(datetime.fromisoformat(S["day"]).date())
 
 
 @app.get("/api/candles")

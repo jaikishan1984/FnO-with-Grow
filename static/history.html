@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>History · Nifty Options Desk</title>
+<style>
+  /* History (user, 2026-12-10): past days, month → week (Mon–Fri) → day, last 31 days; each day opens its trade journal */
+  :root { --bg:#000; --panel:#1c1c1e; --panel2:#2c2c2e; --line:rgba(84,84,88,.45); --text:#f5f5f7; --mute:#98989f;
+          --up:#30d158; --down:#ff453a; --warn:#ff9f0a; --accent:#0a84ff; --purple:#bf5af2; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.47 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+         background:var(--bg); color:var(--text); -webkit-font-smoothing:antialiased; letter-spacing:-.01em; }
+  .wrap { max-width:920px; margin:0 auto; padding:0 16px 60px; }
+  .bar { position:sticky; top:0; z-index:5; background:rgba(0,0,0,.72); backdrop-filter:saturate(180%) blur(20px);
+         -webkit-backdrop-filter:saturate(180%) blur(20px); border-bottom:1px solid var(--line); }
+  .bar .in { max-width:920px; margin:0 auto; padding:12px 16px; display:flex; align-items:center; gap:12px; }
+  .bar a { color:var(--accent); text-decoration:none; font-size:16px; white-space:nowrap; }
+  .bar h1 { margin:0; font-size:17px; font-weight:600; flex:1; text-align:center; }
+  .bar .sp { width:60px; }
+  h2.big { font-size:32px; font-weight:700; letter-spacing:-.03em; margin:22px 0 2px; }
+  .sub { color:var(--mute); margin:0 0 18px; }
+  .month { margin:26px 0 0; }
+  .mhead { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin:0 4px 10px; }
+  .mhead h3 { margin:0; font-size:22px; font-weight:700; letter-spacing:-.02em; }
+  .mhead span { color:var(--mute); font-size:13px; text-align:right; }
+  .week { background:var(--panel); border-radius:18px; margin:0 0 12px; overflow:hidden; }
+  .whead { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 16px 10px; }
+  .whead b { font-size:16px; } .whead small { color:var(--mute); font-size:13px; margin-left:6px; }
+  .whead .tot { text-align:right; font-size:13px; color:var(--mute); }
+  .whead .tot b { display:block; font-size:17px; font-variant-numeric:tabular-nums; }
+  a.day { display:flex; align-items:center; gap:12px; padding:12px 16px; border-top:1px solid var(--line);
+          text-decoration:none; color:var(--text); }
+  a.day:hover { background:#242426; }
+  .dd { width:52px; text-align:center; flex:none; }
+  .dd small { display:block; color:var(--mute); font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  .dd b { font-size:20px; font-weight:600; }
+  .mid { flex:1; min-width:0; }
+  .mid .v { font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mid .c { color:var(--mute); font-size:12px; margin-top:2px; }
+  .amt { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap; }
+  .amt small { display:block; color:var(--mute); font-weight:400; font-size:11px; }
+  .chev { color:#48484a; font-size:20px; }
+  .pos { color:var(--up); } .neg { color:var(--down); }
+  .empty { background:var(--panel); border-radius:18px; padding:26px; text-align:center; color:var(--mute); margin-top:18px; }
+</style>
+</head>
+<body>
+<div class="bar"><div class="in"><a href="/">‹ Desk</a><h1>History</h1><span class="sp"></span></div></div>
+<div class="wrap">
+  <h2 class="big">Past days</h2>
+  <p class="sub">Weeks run Monday to Friday. Days older than 31 days are removed automatically. Tap a day to see every trade.</p>
+  <div id="list">Loading…</div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const inr = (n) => (n == null ? "—" : (n > 0 ? "+" : "") + (n < 0 ? "−" : "") + "₹" + Math.abs(Number(n)).toLocaleString("en-IN", { maximumFractionDigits: 0 }));
+const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const counts = (t) => t.counted ? `${plural(t.counted, "counted trade")} · ${t.wins} won · ${t.losses} lost` : "no counted trades";
+
+function day(x) {
+  const extra = [x.watched && `${x.watched} watched`, x.missed && `${x.missed} missed`].filter(Boolean).join(" · ");
+  return `<a class="day" href="/trades?date=${esc(x.date)}">
+    <div class="dd"><small>${esc(x.weekday)}</small><b>${Number(x.date.slice(8))}</b></div>
+    <div class="mid"><div class="v">${esc(x.verdict || "Day verdict not available")}</div>
+      <div class="c">${counts(x)}${extra ? " · " + extra : ""}</div></div>
+    <div class="amt ${cls(x.net_after)}">${x.counted ? inr(x.net_after) : "—"}<small>${x.counted ? "after charges" : ""}</small></div>
+    <span class="chev">›</span></a>`;
+}
+
+async function load() {
+  let H;
+  try { const r = await fetch("/api/history"); H = await r.json(); } catch { $("list").textContent = "Couldn't load history."; return; }
+  if (!H.months.length) { $("list").innerHTML = `<div class="empty">No past days yet. Each day is saved here when it ends.</div>`; return; }
+  $("list").innerHTML = H.months.map((m) => `<div class="month">
+    <div class="mhead"><h3>${esc(m.label)}</h3><span>${plural(m.total.days, "day")} · ${counts(m.total)} ·
+      <b class="${cls(m.total.net_after)}">${inr(m.total.net_after)}</b></span></div>
+    ${m.weeks.map((w) => `<div class="week">
+      <div class="whead"><div><b>${esc(w.label)}</b><small>${esc(w.range)}</small></div>
+        <div class="tot"><b class="${cls(w.total.net_after)}">${w.total.counted ? inr(w.total.net_after) : "—"}</b>${counts(w.total)}</div></div>
+      ${w.days.map(day).join("")}</div>`).join("")}
+  </div>`).join("");
+}
+load();
+</script>
+</body>
+</html>

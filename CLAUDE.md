@@ -101,6 +101,11 @@ Page order (user, 2026-12-09, one tab): 1 Today so far (day verdict) · 2 Hour b
 display only): why taken/watched (setup, indicators, entry candle, 1-min), market (that hour's verdict, quality label, pulse
 5-min reading at entry via `pulse.side_at` from data/pulse), outcome + verdict (normal loss inside the rules vs warning signs).
 Also in the day report under "Trade by trade".
+Day archive (user, 2026-12-10, `app/archive.py`): the main screen starts BLANK every morning. `rollover()` in main.py
+runs at the first tick of a new IST day: it archives yesterday to data/archive/<date>.json (the /api/trades payload plus
+hours, first_hour, opening) and clears desk, replay, pulse and notes. The day is also archived at 15:30, and `backfill()`
+rebuilds missed days from the journal and data/catchup on start. Page /history (month → week Mon–Fri → day); a day opens
+/trades?date=. Data older than 31 days is pruned (archive, reports, pulse, catchup, glitches, journal lines).
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).

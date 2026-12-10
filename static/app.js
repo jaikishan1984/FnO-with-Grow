@@ -151,7 +151,7 @@ function renderDay() {   // page 1 shows only the counts; the full trade cards l
   const c = (dot, n, x) => x.trades ? `<em><i class="dot k-${dot}"></i> ${n} ${x.trades} · ${x.wins}✓ ${x.losses}✗ · <b class="${x.net > 0 ? "pos" : x.net < 0 ? "neg" : ""}">${inr(x.net, true)}</b></em>` : "";
   const live = T.rows.some((r) => r.status === "open");
   setHTML("day", (c("taken", "Counted", T.taken) + c("watched", "Watched", T.watched) + c("missed", "Missed", T.missed)
-    + (live ? `<em style="color:#64aaff">● a trade is running</em>` : "")) || `<em>No trades yet today</em>`);
+    + (live ? `<em style="color:#64aaff">● a trade is running</em>` : "")) || `<em>No trades yet today${S.market_open ? "" : " · waiting for the market to open at 9:15"}</em>`);
 }
 
 
@@ -272,7 +272,7 @@ function renderTiles() {
   }
   out.push(`<div class="legend">How each hour is judged: how much of its up-and-down swing NIFTY actually kept.
     <b>TRENDY</b> ≥ 35% · <b>NEUTRAL</b> 20–35% · <b>CHOPPY</b> &lt; 20% (9:15–10:30: choppy &lt; 35%, the tested rule).</div>`);
-  setHTML("tiles", out.join(""));
+  setHTML("tiles", out.join("") || `<div class="faint" style="grid-column:1/-1">⏳ No hours yet today: the first tile appears at 9:15 and gets its verdict at 9:30.</div>`);
 }
 
 // user, 2026-12-09: conclude the day: how was the day, the trades, and 2–3 pointers (final at 15:30)

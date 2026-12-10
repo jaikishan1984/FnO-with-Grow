@@ -221,3 +221,11 @@ def side_at(t: float, mins: int = 5) -> str | None:
         return _window(mins, at=t).get("raw")
     finally:
         _buf = saved
+
+
+def reset() -> None:
+    """New day (user, 2026-12-10: the desk starts blank every morning): forget yesterday's samples in memory."""
+    global _day
+    _buf.clear()
+    _stable.clear()
+    _day = None

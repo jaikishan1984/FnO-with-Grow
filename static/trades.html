@@ -27,6 +27,9 @@
   .st span { color:var(--mute); font-size:12px; }
   .dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
   .k-taken { background:var(--accent); } .k-watched { background:var(--purple); } .k-missed { background:var(--warn); }
+  .hrs { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:8px; margin:10px 0 0; }
+  .hr { background:var(--panel); border-radius:12px; padding:8px 12px; font-size:12px; color:var(--mute); }
+  .hr b { display:block; color:var(--text); font-size:13px; font-weight:600; margin-top:1px; }
   .dayline { margin:12px 0 0; background:var(--panel); border-radius:16px; padding:12px 16px; font-size:14px; color:#d1d1d6; }
   .seg { display:inline-flex; background:var(--panel); border-radius:10px; padding:2px; margin:22px 0 6px; }
   .seg button { border:0; background:none; color:var(--text); font:inherit; font-size:13px; font-weight:500; padding:6px 14px; border-radius:8px; cursor:pointer; }
@@ -88,12 +91,13 @@
 </style>
 </head>
 <body>
-<div class="bar"><div class="in"><a href="/">‹ Desk</a><h1>Trade journal</h1><span class="at" id="at"></span></div></div>
+<div class="bar"><div class="in"><a href="/" id="back">‹ Desk</a><h1>Trade journal</h1><a href="/history" id="hist">History</a><span class="at" id="at"></span></div></div>
 <div class="wrap">
-  <h2 class="big">Every trade today</h2>
+  <h2 class="big" id="title">Every trade today</h2>
   <p class="sub" id="date">Loading…</p>
   <div class="sum" id="sum"></div>
   <div class="dayline" id="dayline" style="display:none"></div>
+  <div class="hrs" id="hrs"></div>
   <div class="seg" id="seg">
     <button data-k="all" class="on">All</button><button data-k="taken">Counted</button><button data-k="watched">Watched</button><button data-k="missed">Missed</button>
   </div>
@@ -111,6 +115,12 @@ const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
 const KIND = { taken: "Counted", watched: "Watched only", missed: "Missed · desk off" };
 const hm = (s) => new Date((s + IST) * 1000).toISOString().slice(11, 16);
 let D = null, filter = "all";
+// History (user, 2026-12-10): /trades?date=YYYY-MM-DD shows an archived day, read only
+const DAY = new URLSearchParams(location.search).get("date");
+if (DAY) {
+  $("back").textContent = "‹ History"; $("back").href = "/history"; $("hist").style.display = "none";
+  $("title").textContent = "Every trade that day";
+}
 
 // NIFTY 5-min closes around the trade: 30 min before entry to 15 min after exit, the trade itself highlighted
 function spark(r, candles) {
@@ -172,8 +182,10 @@ function card(r) {
 
 function render() {
   if (!D) return;
-  $("at").textContent = "updated " + D.at;
+  $("at").textContent = DAY ? "archived" : "updated " + D.at;
   $("date").textContent = `${D.date} · from 9:15, oldest first`;
+  $("hrs").innerHTML = DAY ? [D.first_hour && { from: "9:15", to: "10:30", verdict: D.first_hour.verdict }, ...(D.hours || [])]
+    .filter((h) => h && h.verdict).map((h) => `<div class="hr">${esc(h.from)}–${esc(h.to)}<b>${esc(h.verdict)}</b></div>`).join("") : "";
   const T = D.totals;
   const st = (k, n, x, note) => `<div class="st"><small><i class="dot k-${k}"></i>${n}</small><b class="${cls(x.net_after)}">${inr(x.net_after, true)}</b>
     <span>${x.trades} trade${x.trades === 1 ? "" : "s"} · ${x.wins} won · ${x.losses} lost${x.open ? " · " + x.open + " open" : ""} · ${note}</span></div>`;
@@ -182,7 +194,7 @@ function render() {
   $("dayline").style.display = V ? "" : "none";
   if (V) $("dayline").innerHTML = `<b>${esc(V.verdict)}</b> · ${bold(V.reason)}${V.final ? "" : " · final at 15:30"}`;
   const rows = D.rows.filter((r) => filter === "all" || r.kind === filter);   // ascending: 9:15 first
-  const html = rows.length ? rows.map(card).join("") : `<div class="empty">${D.rows.length ? "No trades of this kind today." : "No trades yet today. They appear here as the rules find them."}</div>`;
+  const html = rows.length ? rows.map(card).join("") : `<div class="empty">${D.rows.length ? "No trades of this kind " + (DAY ? "that day." : "today.") : DAY ? "No trades that day." : "No trades yet today. They appear here as the rules find them."}</div>`;
   if ($("list")._h !== html) { $("list")._h = html; $("list").innerHTML = html; }
   const sk = D.not_taken || [];
   $("skipped").style.display = sk.length ? "" : "none";
@@ -197,9 +209,13 @@ $("seg").addEventListener("click", (e) => {
 });
 
 async function load() {
-  try { const r = await fetch("/api/trades"); if (r.ok) { D = await r.json(); render(); } } catch {}
+  try {
+    const r = await fetch("/api/trades" + (DAY ? "?date=" + encodeURIComponent(DAY) : ""));
+    if (r.ok) { D = await r.json(); render(); }
+    else if (DAY) $("date").textContent = "No archive for " + DAY + " (days are kept for 31 days).";
+  } catch {}
 }
-load(); setInterval(load, 5000);
+load(); if (!DAY) setInterval(load, 5000);
 </script>
 </body>
 </html>

@@ -218,6 +218,7 @@
   .tcard li{margin:4px 0}
   .jlink{display:flex;align-items:center;gap:14px;text-decoration:none;color:var(--text);background:var(--panel);border-radius:18px;padding:16px 18px;border:1px solid rgba(10,132,255,.35)}
   .jlink:hover{background:#242426}
+  .hlink{margin-top:10px;border-color:var(--line,rgba(84,84,88,.45))}
   .jlink>div{flex:1;min-width:0} .jlink>div>b{font-size:18px;display:block}
   .jlink>div>span{color:var(--mute);font-size:13px;display:block;margin-top:2px}
   .jlink i{font-style:normal;font-size:30px;color:var(--accent)}
@@ -259,6 +260,8 @@
   <div class="score" id="score"></div>
   <a class="jlink" href="/trades"><div><b>Trade journal</b><span>Every trade from 9:15: entry, exit, NIFTY move, premium, and why it was taken, what the market said, what went wrong</span>
     <div id="day" class="jcount"></div></div><i>›</i></a>
+  <!-- History (user, 2026-12-10): the screen starts blank every morning; past days live here, kept 31 days -->
+  <a class="jlink hlink" href="/history"><div><b>History</b><span>Past days by week (Mon–Fri) and month: verdict, trades and P&amp;L, last 31 days</span></div><i>›</i></a>
 
   <div class="sect">Charts</div>
   <div class="charts">
@@ -295,6 +298,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261209v"></script>
+<script src="/static/app.js?v=20261210a"></script>
 </body>
 </html>
