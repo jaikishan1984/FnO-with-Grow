@@ -91,7 +91,8 @@ async def tick() -> None:
     if not dry():
         gap = gaps.check(S, t)
         if gap:  # the Mac slept: settle open trades from Groww history before live prices touch them
-            done = await gaps.close_open_trades(S, gap, guard.get("square_off_at", "15:20"))
+            done = await gaps.close_open_trades(S, gap, guard.get("square_off_at", "15:00"),
+                                                rules.get("session", {}).get("observe_square_off", "15:29"))
             S["gap_note"] = (f"Mac was asleep {_hm(gap[0])}–{_hm(gap[1])}: caught up from Groww history"
                              + (f" ({'; '.join(done)})" if done else ""))
             S["catchup_bar"] = None  # replay now, to adopt trades from the gap
@@ -293,7 +294,7 @@ def auto_take(sig: dict, guard: dict, t: float, desk: Desk | None = None) -> Non
     if v and (desk.day_stop(guard, t) or guard.get("kill_switch") or sig.get("late")) and guard.get("mode") == "paper" \
             and guard.get("observe_after_stop", True) \
             and all("daily loss limit" in x or "daily profit target" in x or "kill switch" in x or "entry window" in x
-                    or (sig.get("late") and x == sig.get("watch_why")) for x in v):
+                    or (sig.get("late") and (x == sig.get("watch_why") or "past square-off" in x)) for x in v):
         # user, 2026-12-08: trading is stopped (₹ day stop or Stop button) but keep watching every setup:
         # paper-track the signal, NOT counted in the day's P&L
         why = ("the day stop" if desk.day_stop(guard, t) else "you pressed Stop trading" if guard.get("kill_switch")
@@ -372,7 +373,7 @@ def save_report(t: float) -> str:
     if o["trades"]:
         L += ["", f"After the day stop the desk kept watching (not counted): {o['trades']} trades · won {o['wins']} · "
                   f"lost {o['losses']} · ₹{o['net']:+,} booked" + (f" · open ₹{o['open_pnl']:+,}" if o["open"] else "")]
-    cu = S.get("catchup") if not r["practice"] else None
+    cu = None  # user, 2026-12-10: no "missed" trades: the report lists only what the desk took
     if cu and cu.get("ready"):
         a = cu["all_day"]
         L += ["", f"## If the desk had run all day from 9:15 (desk was on from {cu['live_since'] or '-'})",
@@ -715,7 +716,9 @@ def day_timeline(t: float) -> dict:
     for p in desk.today_positions(t, observed=True):
         rows.append(row("watched", p))
     cu = None if dry() else S.get("catchup")
-    if cu and cu.get("ready"):
+    # user, 2026-12-10: nothing called "missed": the journal shows only the trades the desk itself took (counted) and
+    # watched (after 14:30). Replay trades are not listed; while the Mac slept they are adopted as real trades (gaps.py).
+    if False and cu and cu.get("ready"):
         def mins(hm):
             return int(hm[:2]) * 60 + int(hm[3:5])
         live_rows = list(rows)
@@ -1363,7 +1366,7 @@ def day_verdict(t: float, rules: dict, tl: dict | None, hours: list[dict], fh: d
                 "net": sum(r.get("net_inr", r["pnl_inr"]) for r in rs)}
     tk, wa, mi = grp("taken"), grp("watched"), grp("missed")
     trades = []
-    for label, g, word in (("Counted", tk, "taken"), ("Watched only", wa, "watched"), ("Missed (desk off)", mi, "missed")):
+    for label, g, word in (("Counted", tk, "taken"), ("Watched after 14:30", wa, "watched")):
         if g["n"]:
             trades.append(f"{label}: **{g['n']}** · won {g['won']} · lost {g['lost']}"
                           + (f" · open {g['open']}" if g["open"] else "") + f" · **{_rs(g['pnl'])}**"

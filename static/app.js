@@ -92,7 +92,7 @@ function renderScore() {
   const m = S.summary;
   const tile = (label, val, cls = "") => `<div class="tile"><small>${label}</small><b class="${cls}">${val}</b></div>`;
   setHTML("score",
-    tile("CALL signals", m.call_signals) + tile("PUT signals", m.put_signals) + tile("Trades taken", m.trades) + tile("Missed (desk off)", m.missed_trades || 0, m.missed_trades ? "missed" : "") +
+    tile("CALL signals", m.call_signals) + tile("PUT signals", m.put_signals) + tile("Trades taken", m.trades) +
     tile("Won", m.wins, m.wins ? "pos" : "") + tile("Lost", m.losses, m.losses ? "neg" : "") +
     tile("Profit booked", inr(m.profit_booked), m.profit_booked ? "pos" : "") + tile("Loss booked", inr(m.loss_booked), m.loss_booked ? "neg" : "") +
     tile("Net P&L today", inr(m.net, true), m.net > 0 ? "pos" : m.net < 0 ? "neg" : ""));
@@ -133,7 +133,7 @@ function chargesTable(T) {
     ${line("<b>Net after charges</b>", (x) => `<b class="${x.net_after >= 0 ? "pos" : "neg"}">${inr(x.net_after, true)}</b>`, "sum")}
   </table><div class="faint" style="margin-top:6px">Charges are estimates from config/charges.yaml (₹20/order brokerage, STT 0.1% on sell, NSE 0.03503%, SEBI, IPFT, stamp 0.003% on buy, GST 18%). Check one Groww contract note and edit the file if they differ. Open trades are priced as if sold now.</div></details>`;
 }
-const KIND = { taken: ["Taken", "b-taken"], missed: ["Missed · desk off", "b-missed"], watched: ["Watch only · not counted", "b-watched"] };
+const KIND = { taken: ["Counted", "b-taken"], missed: ["Missed · desk off", "b-missed"], watched: ["Watched after 14:30 · not counted", "b-watched"] };
 function renderGlitches() {
   const G = S.glitches || [];
   const open = G.filter((g) => g.open).length;
@@ -150,7 +150,7 @@ function renderDay() {   // page 1 shows only the counts; the full trade cards l
   if (!T) return;
   const c = (dot, n, x) => x.trades ? `<em><i class="dot k-${dot}"></i> ${n} ${x.trades} · ${x.wins}✓ ${x.losses}✗ · <b class="${x.net > 0 ? "pos" : x.net < 0 ? "neg" : ""}">${inr(x.net, true)}</b></em>` : "";
   const live = T.rows.some((r) => r.status === "open");
-  setHTML("day", (c("taken", "Counted", T.taken) + c("watched", "Watched", T.watched) + c("missed", "Missed", T.missed)
+  setHTML("day", (c("taken", "Counted", T.taken) + c("watched", "Watched after 14:30", T.watched)
     + (live ? `<em style="color:#64aaff">● a trade is running</em>` : "")) || `<em>No trades yet today${S.market_open ? "" : " · waiting for the market to open at 9:15"}</em>`);
 }
 

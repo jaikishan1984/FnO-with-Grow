@@ -176,7 +176,8 @@ class Desk:
         if hit.get("late"):  # never a counted trade; paper auto mode still tracks it as observed
             blocks = blocks + [hit.get("watch_why") or "after the 12:15 entry window"]
         day_only = blocks and all("daily loss limit" in x or "daily profit target" in x or "kill switch" in x
-                                  or "entry window" in x or (hit.get("late") and x == hit.get("watch_why")) for x in blocks)
+                                  or "entry window" in x or (hit.get("late") and x == hit.get("watch_why"))
+                                  or (hit.get("late") and "past square-off" in x) for x in blocks)
         if day_only and guard.get("mode") == "paper" and guard.get("auto_trade") and guard.get("observe_after_stop", True):
             sig["after_day_stop"] = blocks  # stays pending: auto paper tracks it as OBSERVED (not counted)
         elif blocks:
@@ -281,6 +282,8 @@ class Desk:
         ex = {**rules.get("exits", {}), "square_off": guard.get("square_off_at", "15:20")}
         n = datetime.fromtimestamp(now, IST)
         past_sq = (n.hour, n.minute) >= _hm(ex["square_off"])
+        obs_sq = rules.get("session", {}).get("observe_square_off", "15:29")  # user, 2026-12-10: watched trades close by 15:29
+        past_obs = (n.hour, n.minute) >= _hm(obs_sq)
         for p in self.positions:
             if p["status"] != "open" or p["kind"] != "paper":
                 continue
@@ -324,8 +327,8 @@ class Desk:
                         if r and r != "square_off":
                             reason = {"engulfing": "R10 engulfing candle"}.get(r, f"R10 {r.replace('_', ' ')} candles")
                             break
-            if not reason and past_sq:
-                reason = f"square-off {ex['square_off']}"
+            if not reason and (past_obs if p.get("observed") else past_sq):
+                reason = f"square-off {obs_sq if p.get('observed') else ex['square_off']}"
             if reason:
                 p.update(status="closed", closed=now, exit_premium=ltp, exit_reason=reason, exit_spot=spot or p.get("spot_now"))
                 self._j("paper_close", **p)

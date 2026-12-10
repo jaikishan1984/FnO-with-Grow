@@ -112,7 +112,9 @@ is a COUNTED trade, no watch-only: choppy_day.enabled false (verdict still shown
 checked and shown), no ₹ day stop (max_daily_profit/loss_inr 0 = off), no trade count / gap / cool-down limits (0).
 Last entry 14:30 HARD (session no_entry_after, observe_until and every setup `until` = 14:30; after it the desk only
 watches the market). Every open trade closed at 15:00 HARD (guardrails square_off_at, exits.square_off). Only ONE trade
-open at a time (max_open_positions 1); the next is looked for once it's settled. Old configs:
+open at a time (max_open_positions 1); the next is looked for once it's settled. NO "missed" trades (user, 2026-12-10): the journal, report and
+tiles list only what the desk itself took; replay rows are not listed (sleep gaps still adopt replay trades as real).
+WATCHED = entries 14:31–15:20 (session observe_until), not counted, closed by 15:29 (session observe_square_off). Old configs:
 data/research/{rules,guardrails}.before-2026-12-10.yaml.
 In-trade rules (user, 2026-12-10, `app/manage.py`, `manage:` in rules.yaml; paper trades, counted + watched; replay
 trades are not managed): target +20 → +30 when pulse 1/5/15 ALL on the trade's side AND the current hour's trend

@@ -16,7 +16,8 @@ entry_timeframe: 5m          # R13: trade is placed on the 5-min; 15-min gives c
 session:                     # user, 2026-12-08: 9:15–9:30 WATCH only (indicators collect data from 9:15, no signals);
   no_entry_before: "09:35"   # 9:30 day decision; ACTION from 9:30 = signals on every closed 5-min candle (9:35, 9:40 …)
   no_entry_after: "14:30"    # user, 2026-12-10: LAST ENTRY 14:30 (hard). Every setup that passes the rules is a COUNTED trade
-  observe_until: "14:30"     # user, 2026-12-10: no watch-only trades; after 14:30 the desk only watches the market (no entries)
+  observe_until: "15:20"     # user, 2026-12-10: entries after 14:30 (14:31–15:20) are WATCHED trades for history, not counted
+  observe_square_off: "15:29" # ...and every watched trade is closed by 15:29 (counted trades close at 15:00)
 
 # CHOPPY DAY (user's experience, 2026-12-09): judge 9:15–10:30 (first 15 five-minute candles). If NIFTY's net move
 # (9:15 open → 10:30 close) is under min_efficiency of that hour's high–low range, the day is CHOPPY: no new counted

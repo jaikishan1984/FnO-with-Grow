@@ -20,7 +20,7 @@
   .bar .at { color:var(--mute); font-size:13px; white-space:nowrap; }
   h2.big { font-size:32px; font-weight:700; letter-spacing:-.03em; margin:22px 0 2px; }
   .sub { color:var(--mute); margin:0 0 16px; }
-  .sum { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+  .sum { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
   .st { background:var(--panel); border-radius:16px; padding:14px 16px; }
   .st small { color:var(--mute); font-size:12px; display:flex; align-items:center; gap:6px; }
   .st b { display:block; font-size:24px; font-weight:700; margin:2px 0; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -99,7 +99,7 @@
   <div class="dayline" id="dayline" style="display:none"></div>
   <div class="hrs" id="hrs"></div>
   <div class="seg" id="seg">
-    <button data-k="all" class="on">All</button><button data-k="taken">Counted</button><button data-k="watched">Watched</button><button data-k="missed">Missed</button>
+    <button data-k="all" class="on">All</button><button data-k="taken">Counted</button><button data-k="watched">Watched after 14:30</button>
   </div>
   <div class="tl" id="list"></div>
   <details id="skipped" style="display:none"><summary>Setups the rules saw but didn't trade</summary><div id="skippedList"></div></details>
@@ -112,7 +112,7 @@ const inr = (n, sign) => (n == null ? "—" : (sign && n > 0 ? "+" : "") + (n < 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
 const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
-const KIND = { taken: "Counted", watched: "Watched only", missed: "Missed · desk off" };
+const KIND = { taken: "Counted", watched: "Watched after 14:30 · not counted", missed: "Missed · desk off" };
 const hm = (s) => new Date((s + IST) * 1000).toISOString().slice(11, 16);
 let D = null, filter = "all";
 // History (user, 2026-12-10): /trades?date=YYYY-MM-DD shows an archived day, read only
@@ -190,11 +190,12 @@ function render() {
   const T = D.totals;
   const st = (k, n, x, note) => `<div class="st"><small><i class="dot k-${k}"></i>${n}</small><b class="${cls(x.net_after)}">${inr(x.net_after, true)}</b>
     <span>${x.trades} trade${x.trades === 1 ? "" : "s"} · ${x.wins} won · ${x.losses} lost${x.open ? " · " + x.open + " open" : ""} · ${note}</span></div>`;
-  $("sum").innerHTML = st("taken", "Counted", T.taken, "after charges") + st("watched", "Watched only", T.watched, "not counted") + st("missed", "Missed · desk off", T.missed, "not counted");
+  $("sum").innerHTML = st("taken", "Counted", T.taken, "after charges") + st("watched", "Watched after 14:30", T.watched, "not counted, closed by 15:29");
   const V = D.day_verdict;
   $("dayline").style.display = V ? "" : "none";
   if (V) $("dayline").innerHTML = `<b>${esc(V.verdict)}</b> · ${bold(V.reason)}${V.final ? "" : " · final at 15:30"}`;
-  const rows = D.rows.filter((r) => filter === "all" || r.kind === filter);   // ascending: 9:15 first
+  // user, 2026-12-10: nothing called "missed" (older archived days may still hold some: they are left out)
+  const rows = D.rows.filter((r) => r.kind !== "missed" && (filter === "all" || r.kind === filter));   // ascending: 9:15 first
   const html = rows.length ? rows.map(card).join("") : `<div class="empty">${D.rows.length ? "No trades of this kind " + (DAY ? "that day." : "today.") : DAY ? "No trades that day." : "No trades yet today. They appear here as the rules find them."}</div>`;
   if ($("list")._h !== html) { $("list")._h = html; $("list").innerHTML = html; }
   const sk = D.not_taken || [];

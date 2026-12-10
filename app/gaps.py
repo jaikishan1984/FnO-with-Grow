@@ -64,16 +64,19 @@ def check(S: dict, t: float) -> tuple[float, float] | None:
     return gap
 
 
-async def close_open_trades(S: dict, gap: tuple[float, float], square_off: str = "15:20") -> list[str]:
-    """Target / stop / square-off hits on 1-minute option candles while the Mac slept."""
+async def close_open_trades(S: dict, gap: tuple[float, float], square_off: str = "15:00",
+                            observe_square_off: str = "15:29") -> list[str]:
+    """Target / stop / square-off hits on 1-minute option candles while the Mac slept
+    (counted trades close at square_off, watched ones after 14:30 at observe_square_off)."""
     desk = S["desk"]
     t0, t1 = gap
     day = str(ist_date(int(t1)))
-    sq = _day_t(t1, int(square_off[:2]), int(square_off[3:]))
     done = []
     for p in desk.positions:
         if p["status"] != "open" or p.get("kind") != "paper" or p["opened"] >= t1:
             continue
+        so = observe_square_off if p.get("observed") else square_off
+        sq = _day_t(t1, int(so[:2]), int(so[3:]))
         try:
             raw = await S["provider"].call_tool("fetch_historical_candle_data", {
                 "company_name": p["trading_symbol"], "segment": "FNO", "interval_in_minutes": 1,
@@ -89,7 +92,7 @@ async def close_open_trades(S: dict, gap: tuple[float, float], square_off: str =
             elif p.get("target_premium") is not None and b["h"] >= p["target_premium"]:
                 hit = ("target", p["target_premium"])
             elif b["t"] + 60 >= sq:
-                hit = (f"square-off {square_off}", b["c"])
+                hit = (f"square-off {so}", b["c"])
             if hit:
                 pts = round(hit[1] - p["entry_premium"], 2)
                 p.update(status="closed", closed=b["t"] + 60, exit_premium=hit[1], ltp=hit[1], pnl_pts=pts,
@@ -108,7 +111,7 @@ def adopt_replay_trades(S: dict) -> list[str]:
     added = []
     for x in cu.get("trades", []):
         r = x.get("raw")
-        if not r or x.get("observed"):
+        if not r:
             continue
         op = r["opened"]
         if not any(a < op <= b + 60 for a, b in gaps):
@@ -118,7 +121,7 @@ def adopt_replay_trades(S: dict) -> list[str]:
         if any(not p.get("observed") and p["opened"] < op and (p["status"] == "open" or p.get("closed", 0) > op)
                for p in desk.positions):
             continue  # a counted trade was already open then: the desk runs one at a time
-        pos = {**r, "id": uuid.uuid4().hex[:8], "kind": "paper", "auto": True, "observed": False, "gap": True,
+        pos = {**r, "id": uuid.uuid4().hex[:8], "kind": "paper", "auto": True, "observed": bool(x.get("observed")), "gap": True,
                "note": NOTE}
         desk.positions.append(pos)
         desk._j("paper_open", **pos)
