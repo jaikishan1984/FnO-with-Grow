@@ -1373,47 +1373,38 @@ def day_verdict(t: float, rules: dict, tl: dict | None, hours: list[dict], fh: d
                           + (f" (after charges {_rs(g['net'])})" if label == "Counted" else ""))
     if not tk["n"]:
         trades.insert(0, "Counted: **0** trades today")
-    # pointers: what went right / wrong, plain and rule-based
-    def hour_of(hm):
-        for h in hours:
-            if h["from"] <= hm < h["to"]:
-                return h
-        return None
+    # pointers: what went right / wrong (user, 2026-12-10: in sync with the trade journal): one line per counted trade
+    # built from the SAME review the journal shows (exit, market at entry, lesson), then one line on the day itself
     pts = []
-    for r in [r for r in rows if r["kind"] == "taken" and r["status"] == "closed"][:3]:
-        h = hour_of(r["in"])
-        where = (f"in a **{h['verdict'].split(' ', 1)[1].title()}** hour ({h['from']}–{h['to']})" if h
-                 else "in the first hour (9:15–10:30)")
-        q = f"**{r['quality']}** trade " if r.get("quality") else ""
+    for r in [r for r in rows if r["kind"] == "taken"]:
+        rv = r.get("review") or trade_review(r, t, hours, fh)
         side = "CALL" if r["side"] == "CE" else "PUT"
-        if r["pnl_inr"] > 0:
-            pts.append(f"✅ {r['in']} {side} won **{_rs(r['pnl_inr'])}**: all rules passed, {q}{where}; target hit at {r['out']}.")
+        rs_, out = str(r.get("reason") or ""), r.get("out")
+        if r["status"] != "closed":
+            icon, how = "⏳", f"still open ({_rs(r['pnl_inr'])} now)"
         else:
-            why = ("the market had no clear direction then, so the stop was more likely" if not h or h["kind"] in ("neutral", "choppy")
-                   else "NIFTY turned against it right after entry")
-            pts.append(f"❌ {r['in']} {side} lost **{_rs(r['pnl_inr'])}**: all rules passed, but it was a {q}{where}: {why}. "
-                       "A loss inside the rules, not a mistake.")
-    trendy = [h for h in hours if h["kind"] in ("green", "red") and h["done"]]
-    choppy_call = bool(fh and fh.get("done") and "CHOPPY" in (fh.get("verdict") or ""))
-    if choppy_call:
-        if kind in ("green", "red") or len(trendy) >= 2:
-            mv = sum(h["net"] for h in trendy)
-            pts.append(f"⚠️ The **10:30 choppy-day call** stopped counted trades, but later **{len(trendy)} hour(s) trended** "
-                       f"({mv:+.0f} pts). The watched trades show what the rules would have done: "
-                       f"{wa['won']} won, {wa['lost']} lost, **{_rs(wa['pnl'])}**.")
-        else:
-            pts.append(f"✅ The **10:30 choppy-day call** was right: the rest of the day stayed range-bound"
-                       + (f" (watched trades: {wa['won']} won, {wa['lost']} lost, **{_rs(wa['pnl'])}**)." if wa["n"] else "."))
-    elif not tk["n"] and trendy:
-        pts.append(f"⚠️ **{len(trendy)} hour(s) trended** but no counted trade: no candle met all conditions of P1 or P3 "
-                   "with strong price action.")
-    if mi["n"]:
-        pts.append(f"ℹ️ **{mi['n']} trade(s) missed** because the desk was not running then ({_rs(mi['pnl'])}).")
+            icon = "✅" if r["pnl_inr"] > 0 else "❌"
+            how = (f"target hit at {out}" + (" (target had been raised to +30)" if r.get("extended") else "")
+                   if rs_.startswith("target") else
+                   f"stop hit at {out}" if rs_.startswith("stop") else
+                   f"cut early at {out} by the in-trade rule (never above +10, pulse and trend not with it)"
+                   if rs_.startswith("early exit") else
+                   f"closed at {out} by the day's close-out" if "square-off" in rs_ else f"closed at {out} ({rs_})")
+        market = re.sub(r"^\S+\s*Market:\s*", "", rv[1]).rstrip(".") if len(rv) > 1 else ""
+        lesson = rv[2].split(". ", 1)[1] if len(rv) > 2 and ". " in rv[2] else ""
+        pts.append(f"{icon} **{r['in']} {side}** {_rs(r['pnl_inr'])}: {how}. Market then: {market}."
+                   + (f" {lesson}" if lesson else ""))
+    trendy = [h for h in hours if h["kind"] in ("green", "red") and not h.get("observing")]
+    if rules.get("choppy_day", {}).get("enabled") and fh and fh.get("done") and "CHOPPY" in (fh.get("verdict") or ""):
+        pts.append("ℹ️ The 10:30 choppy-day rule stopped counted trades after 10:30.")
+    if trendy and not any(r["kind"] == "taken" and any(h["from"] <= r["in"] < h["to"] for h in trendy) for r in rows):
+        names = ", ".join(f"{h['from']}–{h['to'] if h['done'] else _hm(t)} ({'up' if h['kind'] == 'green' else 'down'})" for h in trendy)
+        pts.append(f"⚠️ NIFTY **trended** in {names} but no setup passed all the rules then, so no trade was taken.")
     if not pts:
         pts.append("No trades and no strong trend: a quiet day; sitting out was in line with the rules.")
     return {"final": final, "at": _hm(t), "kind": kind, "verdict": verdict, "reason": reason, "net": round(net, 1),
             "range": round(rng, 1), "eff": round(eff, 2), "story": story, "hour_counts": counts, "trades": trades,
-            "pointers": pts[:3], "counted": tk, "watched": wa, "missed": mi}
+            "pointers": pts[:6], "counted": tk, "watched": wa, "missed": mi}
 
 
 def hour_boxes(t: float, rules: dict, tl: dict | None) -> list[dict]:
