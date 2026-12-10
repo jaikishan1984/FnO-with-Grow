@@ -906,7 +906,8 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                            if op.get("spot_now") and op.get("entry_spot") else "")
                           + "The desk exits at the target, the stop or 15:20."
                           + (f"  ({op['note']})" if op.get("note") else ""),
-                          manage_line(op, rules)], "quality": _quality(op) or None}
+                          manage_line(op, rules)], "quality": _quality(op) or None,
+                "watching": next_entry_box(t, rules, guard, in_trade=True)}
     last = next((p for p in desk.positions if p["status"] == "closed"), None)
     if last and t - last["closed"] < 600:
         good = last["pnl_inr"] > 0
@@ -914,7 +915,8 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
         what = f"SELL {last['qty']} qty of {last['trading_symbol']} in Groww now" if real else f"{'Auto paper: ' if last.get('auto') else ''}SOLD {last['contract']}"
         return {"tone": "exit" if real else ("win" if good else "loss"),
                 "title": f"EXIT — {last['exit_reason']}" if real else (f"Profit booked: +₹{last['pnl_inr']:,.0f}" if good else f"Loss booked: ₹{last['pnl_inr']:,.0f}"),
-                "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"]}
+                "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"],
+                "watching": next_entry_box(t, rules, guard, in_trade=False)}
     if live and not is_market_open(t):
         return {"tone": "idle", "title": "Market closed", "lines": ["NSE opens 9:15 on the next trading day; signals 9:35–14:00 (9:15–9:30 is watching only).",
                 "The day's trades and report stay below."]}
@@ -1001,6 +1003,24 @@ def still_watching(t: float, rules: dict, guard: dict, obs: dict) -> tuple[list[
 def _rs(x: float) -> str:
     """₹ with the sign in front: +₹1,300 / −₹2,538."""
     return f"{'+' if x > 0 else '−' if x < 0 else ''}₹{abs(x):,.0f}"
+
+
+def next_entry_box(t: float, rules: dict, guard: dict, in_trade: bool) -> dict | None:
+    """User, 2026-12-10: the watching box never goes away: during a trade and right after one closes the desk keeps
+    reading the indicators, strikes and trend for the next entry."""
+    w = watch_view(t, rules, guard)
+    if not w or not is_market_open(t):
+        return None
+    if w["lean"]:
+        name = "CALL" if w["lean"] == "CE" else "PUT"
+        lines = [f"{'🟢' if w['lean'] == 'CE' else '🔴'} {name} side strong: {w[w['lean'].lower()]} of {w['total']} indicators. "
+                 "Next setup needs: " + " · ".join(w.get("waiting") or ["the next closed 5-min candle"])]
+    else:
+        lines = [f"⚪ No clear side: CALL {w['ce']}/{w['total']} · PUT {w['pe']}/{w['total']}"]
+    lines.append(line_15m(t, rules))
+    lines.append("A trade is open: the next entry is taken once it closes (one trade at a time)." if in_trade
+                 else "Ready for the next entry on the next closed 5-min candle that passes all the rules.")
+    return {"title": "👁 Watching for the next entry", "lines": [x for x in lines if x], "watch": w}
 
 
 def watching_box(t: float, rules: dict, guard: dict, desk: Desk) -> dict:
