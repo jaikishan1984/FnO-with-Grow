@@ -1050,7 +1050,15 @@ def first_hour_box(t: float, rules: dict) -> dict | None:
                   "15-min chart only partly confirms: trade the rules, size carefully." if agree15 == 1 else
                   "15-min chart does NOT confirm yet: be careful.")
     reason = _hour_reason("choppy" if choppy else ("green" if net > 0 else "red"), net, rng) if done else None
-    return {"done": done, "verdict": verdict, "advice": advice, "reason": reason, "net": round(net, 1), "range": round(rng, 1),
+    # user, 2026-12-10: no bare timer until 10:30. From 9:45 (30 min of data) show a running "so far" verdict on the
+    # same rule; it updates every candle and the FINAL verdict (and the 10:30 choppy-day rule) is still taken at 10:30
+    live = live_reason = None
+    upto = _hm(min(t, c5[-1]["t"] + 300))
+    if not done and t >= c5[0]["t"] + 1800:
+        live = "🌀 CHOPPY so far" if choppy else ("📈 TRENDY · GREEN so far" if net > 0 else "📉 TRENDY · RED so far")
+        live_reason = _hour_reason("choppy" if choppy else ("green" if net > 0 else "red"), net, rng)
+    return {"done": done, "verdict": verdict, "advice": advice, "reason": reason, "live_verdict": live,
+            "live_reason": live_reason, "upto": upto, "observe_until": _hm(c5[0]["t"] + 1800), "net": round(net, 1), "range": round(rng, 1),
             "efficiency": round(eff, 2), "need": float(cc.get("min_efficiency", 0.35)), "green5": green5, "n5": len(c5),
             "green15": green15, "n15": len(c15), "st15": st15, "high": hi, "low": lo, "at": cc.get("at", "10:30")}
 
@@ -1354,10 +1362,13 @@ def hour_boxes(t: float, rules: dict, tl: dict | None) -> list[dict]:
         rows = [r for r in (tl or {}).get("rows", []) if r.get("in") and a <= r["in"] < b]
         taken = [r for r in rows if r["kind"] != "watched"]
         reason, why_no = _hour_reason(kind, net, rng), None
+        # user, 2026-12-10: watch the first 15 minutes of each hour, then a running "so far" verdict, final at the hour's end
+        observing = t < ta + 900
         if not taken:
             why_no = _why_no_signal(a, b, rows, rules, t)
         out.append({"reason": reason, "why_no": why_no, "trade_lines": [_trade_line(r) for r in rows],
-                    "from": a, "to": b, "done": t >= tb, "kind": kind, "verdict": verdict, "net": round(net, 1),
+                    "from": a, "to": b, "done": t >= tb, "kind": kind, "observing": observing,
+                    "upto": _hm(min(t, tb)), "observe_until": _hm(ta + 900), "verdict": verdict, "net": round(net, 1),
                     "range": round(rng, 1), "eff": round(eff, 2), "green5": sum(x["c"] > x["o"] for x in c5), "n5": len(c5),
                     "green15": g15, "n15": len(c15), "confirm": conf,
                     "trades": len(taken), "wins": sum((r.get("pnl_inr") or 0) > 0 and r.get("status") == "closed" for r in taken),

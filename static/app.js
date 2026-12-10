@@ -258,21 +258,30 @@ function renderTiles() {
   const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   const h = S.first_hour;
   if (h) {
-    out.push(tile(h.done ? kindOf(h.verdict) : "wait", `9:15 – ${esc(h.at)}${h.done ? "" : " · live"}`,
-      h.verdict ? esc(h.verdict.replace(" DAY", "").replace(" (CALL side)", "").replace(" (PUT side)", "")) : `⏳ at ${esc(h.at)}`,
+    // user, 2026-12-10: observe 9:15–9:45, then a running "so far" verdict (9:15 → now), final at 10:30
+    const head = `9:15 – ${esc(h.at)}${h.done ? "" : h.live_verdict ? ` · so far till ${esc(h.upto)}` : " · observing"}`;
+    out.push(tile(h.done ? kindOf(h.verdict) : h.live_verdict ? kindOf(h.live_verdict) : "wait", head,
+      h.verdict ? esc(h.verdict.replace(" DAY", "").replace(" (CALL side)", "").replace(" (PUT side)", ""))
+        : h.live_verdict ? esc(h.live_verdict) : `👀 Observing`,
       h.done ? `<div class="why">${bold(h.reason)}</div>
         <div class="tr">${/CHOPPY/.test(h.verdict || "") ? "<b>No counted trades after 10:30</b>" : "Trades allowed for the rest of the day"}</div>`
-             : `<div class="why">NIFTY so far ${pts(h.net)} in a <b>${h.range}</b>-pt swing</div>`));
+        : h.live_verdict ? `<div class="why">${bold(h.live_reason)}</div><div class="tr faint">Updates every 5 min · final verdict at ${esc(h.at)}</div>`
+        : `<div class="why">NIFTY so far ${pts(h.net)} in a <b>${h.range}</b>-pt swing</div><div class="tr faint">First verdict at ${esc(h.observe_until)}, final at ${esc(h.at)}</div>`));
   }
   for (const x of S.hours || []) {
-    const body = x.kind === "wait" ? `<div class="why faint">First candle forming…</div>`
-      : `<div class="why">${bold(x.reason)}</div>
-         <div class="tr">${x.trade_lines.length ? x.trade_lines.map((l) => `<div>${bold(l)}</div>`).join("") : ""}${x.why_no ? `<div>${bold(x.why_no)}</div>` : ""}</div>`;
-    out.push(tile(x.kind, `${x.from} – ${x.to}${x.done ? "" : " · live"}`, esc(x.verdict), body));
+    // user, 2026-12-10: watch the first 15 min of the hour, then a running "so far" verdict, final at the hour's end
+    const obs = !x.done && (x.kind === "wait" || x.observing);
+    const trades = x.kind === "wait" ? "" : `<div class="tr">${x.trade_lines.length ? x.trade_lines.map((l) => `<div>${bold(l)}</div>`).join("") : ""}${x.why_no && !obs ? `<div>${bold(x.why_no)}</div>` : ""}</div>`;
+    const body = obs
+      ? `<div class="why">${x.kind === "wait" ? "First candle forming…" : `NIFTY so far ${pts(x.net)} in a <b>${x.range}</b>-pt swing`}</div>
+         <div class="tr faint">First verdict at ${esc(x.observe_until || "")}, final at ${esc(x.to)}</div>${trades}`
+      : `<div class="why">${bold(x.reason)}</div>${x.done ? "" : `<div class="tr faint">Updates every 5 min · final at ${esc(x.to)}</div>`}${trades}`;
+    const head = `${x.from} – ${x.to}${x.done ? "" : obs ? " · observing" : ` · so far till ${esc(x.upto || "")}`}`;
+    out.push(tile(obs ? "wait" : x.kind, head, obs ? "👀 Observing" : esc(x.verdict) + (x.done ? "" : " so far"), body));
   }
   out.push(`<div class="legend">How each hour is judged: how much of its up-and-down swing NIFTY actually kept.
     <b>TRENDY</b> ≥ 35% · <b>NEUTRAL</b> 20–35% · <b>CHOPPY</b> &lt; 20% (9:15–10:30: choppy &lt; 35%, the tested rule).</div>`);
-  setHTML("tiles", out.join("") || `<div class="faint" style="grid-column:1/-1">⏳ No hours yet today: the first tile appears at 9:15 and gets its verdict at 9:30.</div>`);
+  setHTML("tiles", out.join("") || `<div class="faint" style="grid-column:1/-1">⏳ No hours yet today: the first tile appears at 9:15 and gets its verdict at 9:30; each later hour is watched for 15 minutes, then judged as it goes.</div>`);
 }
 
 // user, 2026-12-09: conclude the day: how was the day, the trades, and 2–3 pointers (final at 15:30)

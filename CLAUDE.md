@@ -101,6 +101,9 @@ Page order (user, 2026-12-09, one tab): 1 Today so far (day verdict) · 2 Hour b
 display only): why taken/watched (setup, indicators, entry candle, 1-min), market (that hour's verdict, quality label, pulse
 5-min reading at entry via `pulse.side_at` from data/pulse), outcome + verdict (normal loss inside the rules vs warning signs).
 Also in the day report under "Trade by trade".
+Live tiles (user, 2026-12-10): no bare timers. 9:15–10:30 box: observing until 9:45, then a running "so far" verdict
+(`live_verdict`, same 35% rule, 9:15 → now), final at 10:30 (the choppy-day rule still uses only the final). Hourly boxes:
+observing for their first 15 min (`observing`), then "<verdict> so far", final at the hour's end. Display only.
 Day archive (user, 2026-12-10, `app/archive.py`): the main screen starts BLANK every morning. `rollover()` in main.py
 runs at the first tick of a new IST day: it archives yesterday to data/archive/<date>.json (the /api/trades payload plus
 hours, first_hour, opening) and clears desk, replay, pulse and notes. The day is also archived at 15:30, and `backfill()`
