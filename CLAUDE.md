@@ -102,7 +102,8 @@ display only): why taken/watched (setup, indicators, entry candle, 1-min), marke
 5-min reading at entry via `pulse.side_at` from data/pulse), outcome + verdict (normal loss inside the rules vs warning signs).
 Also in the day report under "Trade by trade".
 Levels row (user, 2026-12-10): under the header spot: yesterday high / close / low + today open (`levels` in /api/state,
-from Groww 5-min index candles) plain; only today open shows the spot's distance.
+from Groww 5-min index candles) plain; only today open shows the spot's distance. All live "so far" numbers (day so far, live hour, 9:15–10:30
+before 10:30) use the live 2-s spot as the last price (`_so_far`), so they match the Today open box; finals use candles.
 Live tiles (user, 2026-12-10): no bare timers. 9:15–10:30 box: observing until 9:45, then a running "so far" verdict
 (`live_verdict`, same 35% rule, 9:15 → now), final at 10:30 (the choppy-day rule still uses only the final). Hourly boxes:
 observing for their first 15 min (`observing`), then "<verdict> so far", final at the hour's end. Display only.

@@ -1023,8 +1023,8 @@ def first_hour_box(t: float, rules: dict) -> dict | None:
     if not c5 or t < c5[0]["t"] + 900:
         return None
     done = len(c5) == n_c and c5[-1]["t"] + 300 <= t
-    net = c5[-1]["c"] - c5[0]["o"]
-    hi, lo = max(b["h"] for b in c5), min(b["l"] for b in c5)
+    last, hi, lo = (c5[-1]["c"], max(b["h"] for b in c5), min(b["l"] for b in c5)) if done else _so_far(c5, t)
+    net = last - c5[0]["o"]
     rng = hi - lo
     eff = abs(net) / rng if rng else 0.0
     green5 = sum(b["c"] > b["o"] for b in c5)
@@ -1236,6 +1236,23 @@ def trade_review(r: dict, t: float, hours: list[dict], fh: dict | None) -> list[
     return out
 
 
+def _live_spot(t: float) -> float | None:
+    """The live NIFTY spot (refreshed every 2 s) while the market is open, so every 'so far' number matches the spot
+    and the 'Today open' box at the top (user, 2026-12-10). None outside market hours / in practice runs."""
+    if dry() or not is_market_open(t) or time.time() - (S.get("prices_at") or 0) > 30:
+        return None
+    return (S["chain"] or {}).get("spot")
+
+
+def _so_far(c5: list[dict], t: float) -> tuple[float, float, float]:
+    """(last, high, low) of the candles, the last price replaced by the live spot while the market is open."""
+    last, hi, lo = c5[-1]["c"], max(x["h"] for x in c5), min(x["l"] for x in c5)
+    sp = _live_spot(t)
+    if sp:
+        last, hi, lo = sp, max(hi, sp), min(lo, sp)
+    return last, hi, lo
+
+
 def day_verdict(t: float, rules: dict, tl: dict | None, hours: list[dict], fh: dict | None) -> dict | None:
     """User, 2026-12-09: at 15:30 conclude the day: how was the day (trendy which side / neutral / choppy, same
     'how much of the swing NIFTY kept' rule on the whole 9:15–15:30 day), the story hour by hour, every trade
@@ -1246,8 +1263,8 @@ def day_verdict(t: float, rules: dict, tl: dict | None, hours: list[dict], fh: d
         return None
     d0 = datetime.fromtimestamp(t, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     final = t >= d0 + (15 * 60 + 30) * 60
-    net = c5[-1]["c"] - c5[0]["o"]
-    rng = max(x["h"] for x in c5) - min(x["l"] for x in c5)
+    last, hi, lo = _so_far(c5, t) if not final else (c5[-1]["c"], max(x["h"] for x in c5), min(x["l"] for x in c5))
+    net, rng = last - c5[0]["o"], hi - lo
     eff = abs(net) / rng if rng else 0.0
     kind = ("green" if net > 0 else "red") if eff >= 0.35 else "neutral" if eff >= 0.2 else "choppy"
     verdict = {"green": "📈 TRENDY DAY · GREEN (CALL side)", "red": "📉 TRENDY DAY · RED (PUT side)",
@@ -1349,8 +1366,8 @@ def hour_boxes(t: float, rules: dict, tl: dict | None) -> list[dict]:
                         "losses": 0, "pnl": 0, "watched": 0, "labels": []})
             continue
         c15 = [x for x in (S["candles"].get("15m") or []) if ta <= x["t"] < tb and x["t"] + 900 <= t]
-        net = c5[-1]["c"] - c5[0]["o"]
-        rng = max(x["h"] for x in c5) - min(x["l"] for x in c5)
+        last, hi, lo = _so_far(c5, t) if t < tb else (c5[-1]["c"], max(x["h"] for x in c5), min(x["l"] for x in c5))
+        net, rng = last - c5[0]["o"], hi - lo
         eff = abs(net) / rng if rng else 0.0
         kind = ("green" if net > 0 else "red") if eff >= 0.35 else "neutral" if eff >= 0.2 else "choppy"
         verdict = {"green": "📈 TRENDY · GREEN", "red": "📉 TRENDY · RED", "neutral": "⚪ NEUTRAL", "choppy": "🌀 CHOPPY"}[kind]
