@@ -59,6 +59,11 @@
   .tone-exit { border-color:var(--down); background:#2b1616; } .tone-exit h2 { color:var(--down); }
   .tone-win { border-color:var(--up); background:#12261f; } .tone-win h2 { color:var(--up); }
   .tone-loss { border-color:var(--down); background:#2b1616; } .tone-loss h2 { color:var(--down); }
+  /* user, 2026-12-10: a closed trade flashes for 1 minute, then moves to the trade journal */
+  @keyframes flashwin { 0%,100% { box-shadow:0 0 0 0 rgba(48,209,88,0); } 50% { box-shadow:0 0 28px 4px rgba(48,209,88,.55); } }
+  @keyframes flashloss { 0%,100% { box-shadow:0 0 0 0 rgba(255,69,58,0); } 50% { box-shadow:0 0 28px 4px rgba(255,69,58,.5); } }
+  .action.tone-win { animation:flashwin 1.2s ease-in-out infinite; }
+  .action.tone-loss { animation:flashloss 1.2s ease-in-out infinite; }
   .tone-done h2, .tone-idle h2, .tone-wait h2 { color:var(--text); }
   .tone-watch h2 { color:#9cc3ff; }
   .tone-watch.lean-CE { border-color:#1d4d47; background:#10201b; } .tone-watch.lean-CE h2 { color:var(--up); }

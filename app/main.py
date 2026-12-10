@@ -909,7 +909,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                           manage_line(op, rules)], "quality": _quality(op) or None,
                 "watching": next_entry_box(t, rules, guard, in_trade=True)}
     last = next((p for p in desk.positions if p["status"] == "closed"), None)
-    if last and t - last["closed"] < 600:
+    if last and t - last["closed"] < 60:  # user, 2026-12-10: flash the result for 1 minute, then it lives in the journal
         good = last["pnl_inr"] > 0
         real = last["kind"] == "live" or (live and not last.get("auto"))  # you hold it in Groww: tell you to sell
         what = f"SELL {last['qty']} qty of {last['trading_symbol']} in Groww now" if real else f"{'Auto paper: ' if last.get('auto') else ''}SOLD {last['contract']}"
