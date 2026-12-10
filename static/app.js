@@ -320,15 +320,15 @@ function renderPulse() {
 }
 
 
-// user, 2026-12-10: yesterday's high / close / low and today's open under the spot, with how far the spot is from each
+// user, 2026-12-10: yesterday's high / close / low (plain prices) and today's open (with the spot's distance) under the spot
 function renderLevels() {
   const L = S.levels;
   if (!L) { setHTML("levels", ""); return; }
-  const lv = (name, v) => {
-    const d = v != null && S.spot != null ? S.spot - v : null;
+  const lv = (name, v, diff) => {   // user, 2026-12-10: only today's open shows the spot's distance
+    const d = diff && v != null && S.spot != null ? S.spot - v : null;
     const rel = d == null ? "" : `<i class="${d > 0 ? "pos" : d < 0 ? "neg" : ""}">spot ${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(0)}</i>`;
     return `<div class="lv"><small>${name}</small><b>${v == null ? "—" : fmt(v)}</b>${rel}</div>`;
   };
   setHTML("levels", lv(`Yesterday high · ${esc(L.prev_day)}`, L.prev_high) + lv("Yesterday close", L.prev_close)
-    + lv("Yesterday low", L.prev_low) + lv("Today open", L.today_open));
+    + lv("Yesterday low", L.prev_low) + lv("Today open", L.today_open, true));
 }
