@@ -129,6 +129,7 @@ rebuilds missed days from the journal and data/catchup on start. Page /history (
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).
-Dockerfile + deploy/setup.sh (Google Cloud Always Free e2-micro, Docker + Caddy HTTPS on <ip>.sslip.io, data in
+Dockerfile + deploy/setup.sh (Oracle Cloud Always Free Mumbai = deploy/ORACLE.md, user's choice 2026-12-10, reserved IP =
+future Groww static IP; setup opens 80/443 in Oracle Ubuntu's iptables; also Google Cloud Always Free e2-micro, Docker + Caddy HTTPS on <ip>.sslip.io, data in
 /opt/desk-data). Guide: deploy/README.md. No python-multipart/cryptography (no 3.15 builds): forms parsed by hand,
 token file chmod 600 on the VM disk. Multi-user is NOT built (one desk = one Groww account).

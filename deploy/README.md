@@ -1,5 +1,8 @@
 # Run the desk on a free cloud server
 
+**Recommended now: Oracle Cloud Always Free in Mumbai → [ORACLE.md](ORACLE.md)** (Indian server, permanent IP that
+doubles as the static IP Groww needs for live orders). The Google Cloud steps below still work.
+
 The desk needs a computer that is always on (the 2-second premium pulse, candle checks and paper trades run all day),
 so it can't run on Vercel-style "serverless" hosting. This guide uses **Google Cloud's Always Free e2-micro VM**:
 always on, 30 GB disk, free every month (Google asks for a card to verify you; the e2-micro in the regions below

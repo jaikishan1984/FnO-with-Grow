@@ -137,7 +137,7 @@ The page reads top to bottom: **Today so far → Hour by hour → Premium pulse 
 
 ## Run it in the cloud (free)
 To use the desk from your phone or any computer without keeping the Mac on, follow
-[deploy/README.md](deploy/README.md): a free Google Cloud VM, one setup command, a desk password, and a
+[deploy/ORACLE.md](deploy/ORACLE.md) (Oracle Cloud Always Free, Mumbai; recommended) or [deploy/README.md](deploy/README.md) (a free Google Cloud VM), one setup command, a desk password, and a
 copy-paste Groww login each day.
 
 ---
