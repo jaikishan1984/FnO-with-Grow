@@ -19,14 +19,14 @@ lot_size: 65                 # NIFTY lot size: VERIFY with NSE, it changes perio
 default_lots: 1              # user, 2026-12-08 12:45: trade ONE lot (65 qty) so the ±₹2,500 day rule holds (R19 allows max 2)
 max_lots_per_trade: 2        # R19 maximum 2 lots
 max_open_positions: 1
-max_trades_per_day: 2        # R1 maximum 1–2 trades a day
-min_minutes_between_trades: 30   # R1
-max_daily_profit_inr: 2500   # ← user, 2026-12-08: +₹2,500 for the day → no more trades (HARD stop, even in advisory mode)
-max_daily_loss_inr: 2500     # ← user, 2026-12-08: −₹2,500 for the day → no more trades (HARD stop, even in advisory mode)
+max_trades_per_day: 0        # user, 2026-12-10: 0 = no limit (one open trade at a time still holds). Was 2 (R1)
+min_minutes_between_trades: 0    # user, 2026-12-10: no gap; the next trade can come once the open one is settled. Was 30 (R1)
+max_daily_profit_inr: 0      # user, 2026-12-10: 0 = no day stop, P&L is whatever the rules give. Was +₹2,500 (2026-12-08)
+max_daily_loss_inr: 0        # user, 2026-12-10: 0 = no day stop. Was −₹2,500 (2026-12-08)
 max_premium_per_unit_inr: 250 # never pick a strike whose premium is above this
-cooldown_minutes_after_loss: 15
+cooldown_minutes_after_loss: 0   # user, 2026-12-10: no cool-down. Was 15
 signal_valid_seconds: 120    # an unapproved signal expires after this
-square_off_at: "15:20"       # R10
+square_off_at: "15:00"       # user, 2026-12-10: HARD — every open trade is closed at 15:00. Was 15:20 (R10)
 product: MIS                 # intraday
 order_type: LIMIT            # R9 limit orders, not market (needs live option price from Groww)
 

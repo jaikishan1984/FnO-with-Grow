@@ -112,6 +112,10 @@ The page reads top to bottom: **Today so far → Hour by hour → Premium pulse 
 - **Trade journal** (link on the main page, http://localhost:8000/trades): every trade today from 9:15, oldest first,
   with entry and exit, premium, NIFTY move, a small NIFTY chart around the trade, and a 3-line review: why it was taken or only watched, what the market
   and the pulse said, and what happened (a normal loss inside the rules, or which warning signs were there). 👁 = running now.
+- **Day rules (2026-12-10):** every setup that passes the rules is a counted paper trade (no watch-only, no daily ₹
+  stop, no trade-count limit), one trade open at a time, last entry 14:30, every open trade closed at 15:00. After entry:
+  target +20 → +30 when the 1/5/15-min premium pulse and the hour's trend all back the trade (stop stays −20); a trade
+  that isn't working after 15 minutes (never above +10, pulse and trend not with it) is cut.
 - **History** (link under the trade journal, http://localhost:8000/history): the main screen starts blank every morning.
   At midnight the finished day is saved to `data/archive/<date>.json` and listed here by month → week (Mon–Fri, Week 1, 2…
   of the month) → day, with the day verdict, counted trades and P&L. Tap a day to open its full trade journal

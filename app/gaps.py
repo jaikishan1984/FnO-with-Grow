@@ -89,7 +89,7 @@ async def close_open_trades(S: dict, gap: tuple[float, float], square_off: str =
             elif p.get("target_premium") is not None and b["h"] >= p["target_premium"]:
                 hit = ("target", p["target_premium"])
             elif b["t"] + 60 >= sq:
-                hit = ("square-off 15:20", b["c"])
+                hit = (f"square-off {square_off}", b["c"])
             if hit:
                 pts = round(hit[1] - p["entry_premium"], 2)
                 p.update(status="closed", closed=b["t"] + 60, exit_premium=hit[1], ltp=hit[1], pnl_pts=pts,

@@ -15,8 +15,8 @@ entry_timeframe: 5m          # R13: trade is placed on the 5-min; 15-min gives c
 
 session:                     # user, 2026-12-08: 9:15–9:30 WATCH only (indicators collect data from 9:15, no signals);
   no_entry_before: "09:35"   # 9:30 day decision; ACTION from 9:30 = signals on every closed 5-min candle (9:35, 9:40 …)
-  no_entry_after: "14:00"    # 2026-12-09: P1/P3 count until 14:00, every day
-  observe_until: "15:15"     # user, 2026-12-09: keep WATCHING until 15:15 (last candle before the 15:20 square-off); paper-tracked, not counted
+  no_entry_after: "14:30"    # user, 2026-12-10: LAST ENTRY 14:30 (hard). Every setup that passes the rules is a COUNTED trade
+  observe_until: "14:30"     # user, 2026-12-10: no watch-only trades; after 14:30 the desk only watches the market (no entries)
 
 # CHOPPY DAY (user's experience, 2026-12-09): judge 9:15–10:30 (first 15 five-minute candles). If NIFTY's net move
 # (9:15 open → 10:30 close) is under min_efficiency of that hour's high–low range, the day is CHOPPY: no new counted
@@ -24,9 +24,12 @@ session:                     # user, 2026-12-08: 9:15–9:30 WATCH only (indicat
 # PRICE ACTION (user, 2026-12-09: "always think in price action"). A setup only counts if the 5-min entry candle
 # closes in the top 70% of its range (bottom for PUT: no big wick against) AND its last 3 one-minute candles moved
 # with the trade. Otherwise it is watched only. 60-day test: 77% (34/44) → 88% (29/33), losses 9 → 3, same profit.
-price_action: {enabled: true, min_close_pos: 0.7, one_min_candles: 3}
+# user, 2026-12-10: "keep taking trades based on rules and setup": price action is still checked and shown on every
+# trade, but no longer turns a trade into watch-only (filter: false).
+price_action: {enabled: true, filter: false, min_close_pos: 0.7, one_min_candles: 3}
 
-choppy_day: {enabled: true, at: "10:30", candles: 15, min_efficiency: 0.35}
+# user, 2026-12-10: the 10:30 choppy verdict is shown (tile + reviews) but no longer stops counted trades (enabled: false).
+choppy_day: {enabled: false, at: "10:30", candles: 15, min_efficiency: 0.35}
 
 # DAY BIAS at 9:30 (user, 2026-12-08): the 10 core strength indicators decide the day's side once, at the
 # 9:30 candle close: GREEN (CALL) when ≥ min_votes agree and lead by ≥ min_gap, RED (PUT) likewise, else neutral.
@@ -71,7 +74,7 @@ setups:
   # in the trade's direction (≥ 30 NIFTY pts). Rare (1 in 60 days); P3 does most of the work.
   - id: trend_dip_ce
     side: CE
-    until: "14:00"
+    until: "14:30"
     all:
       - {tf: 5m, op: gte, a: room_up, b: 100}        # golden rule: NIFTY can still run ≥100 pts today
       - {tf: 5m, op: gte, a: rsi_14,  b: 62.98}      # strong up momentum …
@@ -81,7 +84,7 @@ setups:
 
   - id: trend_dip_pe
     side: PE
-    until: "14:00"
+    until: "14:30"
     all:
       - {tf: 5m, op: gte, a: room_down, b: 100}
       - {tf: 5m, op: lte, a: rsi_14,  b: 37.02}
@@ -93,7 +96,7 @@ setups:
   # calm candle (range ≤ 0.79 ATR); day not already stretched (room ≤ 210 = some of the day's range is used).
   - id: calm_pullback_ce
     side: CE
-    until: "14:00"
+    until: "14:30"
     all:
       - {tf: 5m, op: gte, a: room_up, b: 100}
       - {tf: 5m, op: lte, a: room_up, b: 209.6}
@@ -103,7 +106,7 @@ setups:
 
   - id: calm_pullback_pe
     side: PE
-    until: "14:00"
+    until: "14:30"
     all:
       - {tf: 5m, op: gte, a: room_down, b: 100}
       - {tf: 5m, op: lte, a: room_down, b: 209.6}
@@ -308,7 +311,7 @@ exits:
   # R10 candle exits OFF for the tested setups (they cut winners before +20). Set true / 2 to bring them back.
   engulfing_exit: false
   opposite_candles_exit: 0
-  square_off: "15:20"
+  square_off: "15:00"        # user, 2026-12-10: every open trade closed at 15:00 (guardrails square_off_at wins)
   # used only when mode: structure
   sl_buffer_points: 10
   swing_lookback: 6

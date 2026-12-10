@@ -156,7 +156,7 @@ class Desk:
             "rr": round(lv["target_pts"] / lv["sl_pts"], 2) if lv["sl_pts"] else None,
         })
         warns = []
-        if sig["risk_inr"] > guard.get("max_daily_loss_inr", 1e9):
+        if guard.get("max_daily_loss_inr") and sig["risk_inr"] > guard["max_daily_loss_inr"]:
             warns.append(f"Stop-loss risk ₹{sig['risk_inr']:,.0f} is more than your daily loss limit ₹{guard['max_daily_loss_inr']:,}")
         if sig.get("capital_note"):
             warns.append(sig["capital_note"])
@@ -233,12 +233,12 @@ class Desk:
         if g.get("mode") == "signal_only" and not at_creation:
             v.append("mode is signal_only (no orders)")
         tp = self.today_positions(now)
-        if len(tp) >= g.get("max_trades_per_day", 2):
+        if g.get("max_trades_per_day", 2) and len(tp) >= g.get("max_trades_per_day", 2):  # 0 = no limit (user, 2026-12-10)
             v.append(f"max trades/day reached ({len(tp)})")
         if sum(p["status"] == "open" for p in self.positions) >= g.get("max_open_positions", 1):
             v.append("a position is already open")
         r = self.realised_today(now)
-        if -r >= g.get("max_daily_loss_inr", 1500):
+        if g.get("max_daily_loss_inr", 1500) and -r >= g.get("max_daily_loss_inr", 1500):  # 0 = no day stop
             v.append(f"daily loss limit hit (₹{-r:.0f})")
         if g.get("max_daily_profit_inr") and r >= g["max_daily_profit_inr"]:
             v.append(f"daily profit target reached (₹{r:.0f}): done for the day")
@@ -325,7 +325,7 @@ class Desk:
                             reason = {"engulfing": "R10 engulfing candle"}.get(r, f"R10 {r.replace('_', ' ')} candles")
                             break
             if not reason and past_sq:
-                reason = "square-off 15:20"
+                reason = f"square-off {ex['square_off']}"
             if reason:
                 p.update(status="closed", closed=now, exit_premium=ltp, exit_reason=reason, exit_spot=spot or p.get("spot_now"))
                 self._j("paper_close", **p)

@@ -265,7 +265,7 @@ function renderTiles() {
       h.verdict ? esc(h.verdict.replace(" DAY", "").replace(" (CALL side)", "").replace(" (PUT side)", ""))
         : h.live_verdict ? esc(h.live_verdict) : `👀 Observing`,
       h.done ? `<div class="why">${bold(h.reason)}</div>
-        <div class="tr">${/CHOPPY/.test(h.verdict || "") ? "<b>No counted trades after 10:30</b>" : "Trades allowed for the rest of the day"}</div>`
+        <div class="tr">${/CHOPPY/.test(h.verdict || "") ? "<b>Choppy start</b>: trades are still taken on the rules, take care" : "Trending start: the rules' trades on this side are favoured"}</div>`
         : h.live_verdict ? `<div class="why">${bold(h.live_reason)}</div><div class="tr faint">Updates every 5 min · final verdict at ${esc(h.at)}</div>`
         : `<div class="why">NIFTY so far ${pts(h.net)} in a <b>${h.range}</b>-pt swing</div><div class="tr faint">First verdict at ${esc(h.observe_until)}, final at ${esc(h.at)}</div>`));
   }

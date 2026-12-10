@@ -271,7 +271,7 @@ def auto_paper(guard: dict) -> bool:
 def auto_take(sig: dict, guard: dict, t: float, desk: Desk | None = None) -> None:
     desk = desk or S["desk"]
     # Size like a risk manager: the stop loss must fit inside what's left of today's loss limit.
-    budget = guard.get("max_daily_loss_inr", 1e9) + min(0.0, desk.realised_today(t))
+    budget = (guard.get("max_daily_loss_inr") or 1e9) + min(0.0, desk.realised_today(t))  # 0 = no day stop
     per_lot = sig["sl_pts"] * sig["lot_size"]
     fit = int(budget // per_lot) if per_lot > 0 else sig["lots"]
     if fit < sig["lots"] and trading.advisory(guard):
@@ -904,7 +904,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                           f"Book profit at ₹{op['target_premium']:.2f} (+{op['target_pts']:.0f} option pts)  ·  " + (f"Stop loss at ₹{op['sl_premium']:.2f} (−{op['entry_premium'] - op['sl_premium']:.0f} option pts)" if op.get("sl_on") == "premium" else f"Stop loss: NIFTY {op['index_sl']:.0f}"),
                           (f"NIFTY {op['entry_spot']:.0f} → {op['spot_now']:.0f} ({(1 if op['side'] == 'CE' else -1) * (op['spot_now'] - op['entry_spot']):+.0f} pts) for {op['pnl_pts']:+.1f} option pts. "
                            if op.get("spot_now") and op.get("entry_spot") else "")
-                          + "The desk exits at the target, the stop or 15:20."
+                          + f"The desk exits at the target, the stop or {guard.get('square_off_at', '15:00')}."
                           + (f"  ({op['note']})" if op.get("note") else ""),
                           manage_line(op, rules)], "quality": _quality(op) or None,
                 "watching": next_entry_box(t, rules, guard, in_trade=True)}
@@ -918,7 +918,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"],
                 "watching": next_entry_box(t, rules, guard, in_trade=False)}
     if live and not is_market_open(t):
-        return {"tone": "idle", "title": "Market closed", "lines": ["NSE opens 9:15 on the next trading day; signals 9:35–14:00 (9:15–9:30 is watching only).",
+        return {"tone": "idle", "title": "Market closed", "lines": [f"NSE opens 9:15 on the next trading day; entries {rules.get('session', {}).get('no_entry_before', '09:35')}–{rules.get('session', {}).get('no_entry_after', '14:30')}, every open trade closed at {guard.get('square_off_at', '15:00')} (9:15–9:30 is watching only).",
                 "The day's trades and report stay below."]}
     friendly = {"max trades": "You've taken today's maximum number of trades.", "loss limit": "Daily loss limit reached: stop for today.",
                 "profit target": "Daily profit target reached: well done, stop for today.", "kill switch": "You pressed “Stop trading today”. Click “Start trading again” (top right) to resume."}
@@ -959,7 +959,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                     "lines": [f"No setup passed all the rules between 9:15 and {end[0]}:{end[1]:02d}. Sitting out is part of the plan."],
                     "watching": watching_box(t, rules, guard, desk)}
         return {"tone": "done", "title": f"Entry window closed at {end[0]}:{end[1]:02d}",
-                "lines": [f"No counted entries after {end[0]}:{end[1]:02d}. Open trades are managed until target, stop or 15:20."],
+                "lines": [f"No new entries after {end[0]}:{end[1]:02d} (hard). An open trade is managed until target, stop or {guard.get('square_off_at', '15:00')}, when everything is closed."],
                 "watching": watching_box(t, rules, guard, desk)}
     w = watch_view(t, rules, guard)
     if not w:
@@ -1071,7 +1071,8 @@ def first_hour_box(t: float, rules: dict) -> dict | None:
         verdict, advice = None, f"Watching: verdict at {cc.get('at', '10:30')}."
     elif choppy:
         verdict = "🌀 CHOPPY DAY"
-        advice = "No clear trend in the first hour: consider not trading today (the desk takes no new counted trades)."
+        advice = ("No clear trend in the first hour: consider not trading today (the desk takes no new counted trades)."
+                  if cc.get("enabled") else "No clear trend in the first hour: trades are still taken on the rules (user, 2026-12-10).")
     else:
         verdict = "📈 TRENDY DAY · GREEN (CALL side)" if side == "CE" else "📉 TRENDY DAY · RED (PUT side)"
         advice = ("15-min chart confirms: trend trades on this side are favoured." if agree15 == 2 else
@@ -1252,7 +1253,7 @@ def trade_review(r: dict, t: float, hours: list[dict], fh: dict | None) -> list[
         res += (" Won even with warning signs: a good result, but riskier than it looked." if len(warn) >= 2
                 else " Everything lined up and it worked.")
     else:
-        kind = "Stop hit" if "stop" in reason else "Closed at a loss" if "square" not in reason else "Squared off at 15:20"
+        kind = "Stop hit" if "stop" in reason else "Closed at a loss" if "square" not in reason else "Squared off at the day's close-out time"
         res = f"❌ {kind}{took}{mv}."
         if not warn:
             res += " Everything said go: **a normal loss inside the rules, not a mistake.**"

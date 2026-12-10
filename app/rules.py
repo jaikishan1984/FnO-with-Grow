@@ -277,7 +277,7 @@ class Engine:
             for h in hits:
                 chk = self.price_action(series, entry_idx, h["side"])
                 h["price_action"] = chk
-                if chk["ok"]:
+                if chk["ok"] or not pa.get("filter", True):  # filter: false = shown, never watch-only (user, 2026-12-10)
                     keep.append(h)
                 elif observe:  # watch only: paper-tracked, not counted
                     h.update(late=True, watch_why=f"WEAK PRICE ACTION: {chk['why']}")

@@ -107,6 +107,13 @@ before 10:30) use the live 2-s spot as the last price (`_so_far`), so they match
 Live tiles (user, 2026-12-10): no bare timers. 9:15–10:30 box: observing until 9:45, then a running "so far" verdict
 (`live_verdict`, same 35% rule, 9:15 → now), final at 10:30 (the choppy-day rule still uses only the final). Hourly boxes:
 observing for their first 15 min (`observing`), then "<verdict> so far", final at the hour's end. Display only.
+DAY RULES v7 (user, 2026-12-10, golden rules, supersede the watch-only notes above): EVERY setup that passes the rules
+is a COUNTED trade, no watch-only: choppy_day.enabled false (verdict still shown), price_action.filter false (still
+checked and shown), no ₹ day stop (max_daily_profit/loss_inr 0 = off), no trade count / gap / cool-down limits (0).
+Last entry 14:30 HARD (session no_entry_after, observe_until and every setup `until` = 14:30; after it the desk only
+watches the market). Every open trade closed at 15:00 HARD (guardrails square_off_at, exits.square_off). Only ONE trade
+open at a time (max_open_positions 1); the next is looked for once it's settled. Old configs:
+data/research/{rules,guardrails}.before-2026-12-10.yaml.
 In-trade rules (user, 2026-12-10, `app/manage.py`, `manage:` in rules.yaml; paper trades, counted + watched; replay
 trades are not managed): target +20 → +30 when pulse 1/5/15 ALL on the trade's side AND the current hour's trend
 (`trend_now`: live hour box, previous final while observing, 9:15–10:30 so-far before 10:30) is with it; stop stays −20;
