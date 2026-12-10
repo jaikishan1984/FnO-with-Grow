@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -31,17 +32,23 @@ from .mcp_client import MCPClient, MCPError
 from .rules import Engine, Series, validate
 from . import trading
 from .trading import JOURNAL, Desk, journal, next_expiry
+from .paths import DATA, SECRETS
 
 ROOT = Path(__file__).resolve().parent.parent
 CFG = ROOT / "config"
 PORT = 8000
+KILL_FILE = DATA / "kill_switch.json"
+BEHIND_GATEWAY = bool(os.environ.get("DESK_GATEWAY_TOKEN"))   # one desk per user, started by app/gateway.py
 
 oauth = GrowwOAuth(redirect_uri=GROWW_CALLBACK)
 mcp = MCPClient(MCP_URL, oauth.access_token)
 
 
 def load(name: str) -> dict:
-    return yaml.safe_load((CFG / name).read_text()) or {}
+    d = yaml.safe_load((CFG / name).read_text()) or {}
+    if name == "guardrails.yaml" and KILL_FILE.exists():  # each desk (user) has its own Stop-trading switch
+        d["kill_switch"] = bool(d.get("kill_switch")) or bool(json.loads(KILL_FILE.read_text()).get("on"))
+    return d
 
 
 def _day_qty() -> int:
@@ -165,7 +172,7 @@ async def tick() -> None:
                 S["mock"].clock.pause()  # dry run: hold the clock so you can review and approve
     if not dry():
         if S.get("live_since_day") != ist_date(int(t)):
-            f = ROOT / "data" / "live_since.json"  # first time the desk watched today, kept across restarts
+            f = DATA / "live_since.json"  # first time the desk watched today, kept across restarts
             seen = json.loads(f.read_text()) if f.exists() else {}
             d = str(ist_date(int(t)))
             if d not in seen:
@@ -233,7 +240,7 @@ def freeze_replay(res: dict, t: float) -> dict:
     """Once the replay has found a CLOSED trade it stays in today's history (user, 2026-12-08): later replays use a newer
     option-chain snapshot (Groww keeps no OI history) and could otherwise drop it. Kept in data/catchup/<date>.json.
     Every trade is shown at the current lot size."""
-    path = ROOT / "data" / "catchup" / f"{ist_date(int(t))}.json"
+    path = DATA / "catchup" / f"{ist_date(int(t))}.json"
     old = json.loads(path.read_text()) if path.exists() else []
     key = lambda x: (x["buy_time"], x["side"])  # noqa: E731
     new_closed = [x for x in res.get("trades", []) if x["status"] == "closed"]
@@ -358,7 +365,7 @@ def _nm(x: dict) -> str:
 
 def save_report(t: float) -> str:
     r = day_report(t)
-    out = ROOT / "data" / "reports"
+    out = DATA / "reports"
     out.mkdir(parents=True, exist_ok=True)
     name = f"{r['date']}-practice-{'call' if S['mock'].scenario == 'bull' else 'put'}" if r["practice"] else r["date"]
     (out / f"{name}.json").write_text(json.dumps(r, indent=2, default=str))
@@ -456,7 +463,8 @@ async def lifespan(_app):
     task = asyncio.create_task(loop())
     price_task = asyncio.create_task(price_loop())
     # on the Mac a local listener catches Groww's localhost redirect; a hosted desk uses paste-back instead
-    cb_task = asyncio.create_task(callback_listener() if not server_mode.ON else asyncio.sleep(0))
+    # behind the gateway, the gateway owns that listener
+    cb_task = asyncio.create_task(callback_listener() if not (server_mode.ON or BEHIND_GATEWAY) else asyncio.sleep(0))
     yield
     task.cancel()
     price_task.cancel()
@@ -466,7 +474,7 @@ async def lifespan(_app):
 app = FastAPI(title="Nifty Options Desk", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 app.middleware("http")(server_mode.guard)
-if server_mode.ON:  # hosted: compress JSON (state is ~67 KB → ~12 KB) to stay inside the free data allowance
+if server_mode.ON and not BEHIND_GATEWAY:  # hosted: compress JSON (state is ~67 KB → ~12 KB) to stay inside the free data allowance
     from fastapi.middleware.gzip import GZipMiddleware
     app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -1715,8 +1723,8 @@ def backfill(t: float) -> bool:
             day = str(today - timedelta(days=back))
             if archive.has(day) or day not in have:
                 continue
-            f = ROOT / "data" / "catchup" / f"{day}.json"
-            if not f.exists() and not (ROOT / "data" / "reports" / f"{day}.json").exists():
+            f = DATA / "catchup" / f"{day}.json"
+            if not f.exists() and not (DATA / "reports" / f"{day}.json").exists():
                 continue  # the desk didn't run that day: nothing of ours to keep
             trades = json.loads(f.read_text()) if f.exists() else []
             te = _day_end(day)
@@ -1738,7 +1746,7 @@ def freeze_view(trades: list[dict], day: str) -> dict:
             px = x.get("sell") if x.get("sell") is not None else x.get("ltp")
             x["qty"], x["pnl_inr"] = qty, round((px - x["buy"]) * qty) if px is not None else 0
         out.append(x)
-    seen = json.loads((ROOT / "data" / "live_since.json").read_text()) if (ROOT / "data" / "live_since.json").exists() else {}
+    seen = json.loads((DATA / "live_since.json").read_text()) if (DATA / "live_since.json").exists() else {}
     return {"ready": True, "trades": sorted(out, key=lambda x: x["buy_time"]), "not_taken": [], "assumptions": [],
             "live_since": _hm(seen[day]) if day in seen else None}
 
@@ -1883,9 +1891,8 @@ async def approve(sig_id: str, body: dict = Body(default={})):
 def kill_switch(body: dict = Body(default={})):
     """The UI button toggles it (user, 2026-12-08): on = stop all new trades today, off = start trading again."""
     on = bool(body.get("on", True))
-    path = CFG / "guardrails.yaml"
-    txt = path.read_text()
-    path.write_text(re.sub(r"(?m)^kill_switch:\s*(true|false)", f"kill_switch: {'true' if on else 'false'}", txt))
+    # this desk only (user, 2026-12-10: each user has their own desk); config/guardrails.yaml kill_switch stays a global stop
+    KILL_FILE.write_text(json.dumps({"on": on}))
     if on:
         for s in S["desk"].signals:
             if s["status"] == "pending":

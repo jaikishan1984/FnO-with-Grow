@@ -11,4 +11,4 @@ COPY static static
 COPY local_mcp local_mcp
 RUN mkdir -p data .secrets
 # only the local reverse proxy (Caddy, HTTPS) talks to it
-CMD ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1"]
+CMD ["uvicorn", "app.gateway:app", "--host", "127.0.0.1", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1"]

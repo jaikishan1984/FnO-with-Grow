@@ -19,9 +19,10 @@ from pathlib import Path
 from .groww_data import parse_candles
 from .groww_oauth import TOKEN_FILE
 from .indicators import IST, ist_date
+from .paths import DATA, SECRETS
 
 ROOT = Path(__file__).resolve().parent.parent
-ALIVE = ROOT / "data" / "alive.json"
+ALIVE = DATA / "alive.json"
 GAP = 90
 NOTE = "taken while the Mac slept (caught up from Groww history on wake)"
 

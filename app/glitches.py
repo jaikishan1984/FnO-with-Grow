@@ -8,8 +8,9 @@ from datetime import datetime
 from pathlib import Path
 
 from .indicators import IST
+from .paths import DATA, SECRETS
 
-DIR = Path(__file__).resolve().parent.parent / "data" / "glitches"
+DIR = DATA / "glitches"
 NAMES = {"fetch_historical_candle_data": "Candle history", "get_open_interest_analysis": "Option chain (OI, PCR)",
          "get_greeks_for_fno_contract": "Option prices & greeks", "get_ltp": "Live prices", "desk": "Desk update loop"}
 IGNORE = ("No valid exact match",)  # a contract that doesn't exist (catch-up probes nearby strikes): not a glitch

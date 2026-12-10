@@ -14,8 +14,9 @@ from datetime import datetime
 from pathlib import Path
 
 from .indicators import IST
+from .paths import DATA, SECRETS
 
-DIR = Path(__file__).resolve().parent.parent / "data" / "pulse"
+DIR = DATA / "pulse"
 EVERY = 2           # seconds between samples (user: refresh every 2 s)
 KEEP = 3 * 3600     # seconds kept in memory
 _buf: list[dict] = []

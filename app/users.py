@@ -1,11 +1,13 @@
 """Desk users (user, 2026-12-10): username + password login for everyone, on the Mac and on the server.
 
 - Users live in .secrets/users.json (never in GitHub): salted PBKDF2-SHA256 hashes only, never the passwords.
-- Roles: "admin" (the owner: connects Groww, stops trading, manages users) and "viewer" (friends: see the desk, can't
-  change it). One desk = one Groww account; separate Groww accounts per friend are not built.
+- Every user gets their OWN desk (user, 2026-12-10): own Groww login, own paper trades, journal, P&L, history; the
+  same rules for everyone. app/gateway.py does the login and sends each user to their desk. At most MAX_USERS.
+- Roles: "admin" (the owner; also adds/removes users) and "user". The first admin's desk is the original one
+  (data/, .secrets/); other users' desks live in data/users/<name>/ and .secrets/users/<name>/.
 - Create / change users from the Terminal (the password is typed by you, hidden, and never shown to anyone):
       .venv/bin/python -m app.users add --admin        (asks for the username and password)
-      .venv/bin/python -m app.users add <name>            (a viewer)
+      .venv/bin/python -m app.users add <name>            (a user with their own desk)
       .venv/bin/python -m app.users passwd <name>
       .venv/bin/python -m app.users del <name>
       .venv/bin/python -m app.users list
@@ -27,6 +29,7 @@ LOCAL_TOKEN = SECRETS / "local_token"   # lets the desk's own local tools (local
 ITER = 200_000
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 MIN_PW = 8
+MAX_USERS = 3          # user, 2026-12-10
 
 
 def _load() -> dict:
@@ -56,8 +59,39 @@ def get(name: str) -> dict | None:
     return _load().get(name)
 
 
+def role(u: dict | None) -> str:
+    return "admin" if u and u.get("role") == "admin" else "user"
+
+
 def listing() -> list[dict]:
-    return [{"name": k, "role": v.get("role", "viewer")} for k, v in sorted(_load().items())]
+    return [{"name": k, "role": role(v), "root": v.get("home") == "root"} for k, v in sorted(_load().items())]
+
+
+def layout() -> dict:
+    """Give every user a desk: a local port and (the first admin) the original data folders. Returns all users."""
+    u = _load()
+    changed = False
+    if u and not any(v.get("home") == "root" for v in u.values()):
+        first = next((k for k, v in sorted(u.items()) if v.get("role") == "admin"), None) or sorted(u)[0]
+        u[first]["home"] = "root"
+        changed = True
+    used = {v.get("port") for v in u.values()}
+    for k in sorted(u):
+        if not u[k].get("port"):
+            u[k]["port"] = next(p for p in range(8101, 8200) if p not in used)
+            used.add(u[k]["port"])
+            changed = True
+    if changed:
+        _save(u)
+    return u
+
+
+def desk_dirs(name: str, u: dict) -> tuple[Path | None, Path | None]:
+    """(data, secrets) folders for a user's desk; None = the original data/ and .secrets/."""
+    if u.get("home") == "root":
+        return None, None
+    root = SECRETS.parent
+    return root / "data" / "users" / name, SECRETS / "users" / name
 
 
 def verify(name: str, pw: str) -> bool:
@@ -82,12 +116,15 @@ def check_new(name: str, pw: str) -> str | None:
     return None
 
 
-def set_user(name: str, pw: str, role: str | None = None) -> None:
+def set_user(name: str, pw: str, role: str | None = None) -> str | None:
     u = _load()
+    if name not in u and len(u) >= MAX_USERS:
+        return f"The desk is limited to {MAX_USERS} users."
     salt = secrets.token_hex(16)
     old = u.get(name, {})
-    u[name] = {"salt": salt, "hash": _hash(pw, salt), "role": role or old.get("role", "viewer")}
+    u[name] = {**old, "salt": salt, "hash": _hash(pw, salt), "role": role or old.get("role", "user")}
     _save(u)
+    return None
 
 
 def delete(name: str) -> str | None:
@@ -130,6 +167,9 @@ def _cli(argv: list[str]) -> int:
     if cmd == "add" and get(name):
         print("That user exists: use passwd to change the password.")
         return 1
+    if cmd == "add" and len(_load()) >= MAX_USERS:
+        print(f"The desk is limited to {MAX_USERS} users.")
+        return 1
     while True:
         p1 = getpass(f"Password for {name} (hidden, at least {MIN_PW} characters): ")
         p2 = getpass("Same again: ")
@@ -137,8 +177,11 @@ def _cli(argv: list[str]) -> int:
         if not err:
             break
         print(err)
-    role = ("admin" if "--admin" in argv else "viewer") if cmd == "add" else None
-    set_user(name, p1, role)
+    role = ("admin" if "--admin" in argv else "user") if cmd == "add" else None
+    err = set_user(name, p1, role)
+    if err:
+        print(err)
+        return 1
     print(f"{'Added' if cmd == 'add' else 'Changed password for'} {name}" + (f" ({role})" if role else "") + ".")
     return 0
 

@@ -9,8 +9,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .indicators import IST
+from .paths import DATA, SECRETS
 
-DATA = Path(__file__).resolve().parent.parent / "data"
 DIR = DATA / "archive"
 KEEP_DAYS = 31
 PRUNE_DIRS = ("archive", "reports", "pulse", "catchup", "glitches")  # files named <YYYY-MM-DD>…

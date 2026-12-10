@@ -134,6 +134,12 @@ async def guard(request: Request, call_next):
     """Middleware: once users exist, everything except the login page needs a valid session; admin-only paths need
     the admin. The desk's own local tools (local_mcp, on this machine) send X-Desk-Token and read as a viewer."""
     path = request.url.path
+    gw = os.environ.get("DESK_GATEWAY_TOKEN")
+    if gw:  # a user's desk behind app/gateway.py: only the gateway (which did the login) may talk to it
+        if path == "/healthz" or hmac.compare_digest(request.headers.get("x-desk-token", ""), gw):
+            request.state.user = {"name": request.headers.get("x-desk-user", "local"), "role": "admin"}
+            return await call_next(request)
+        return JSONResponse({"detail": "use the desk's main address"}, 403)
     if not auth_on() or path in OPEN_PATHS:
         request.state.user = {"name": "local", "role": "admin"}
         return await call_next(request)

@@ -14,8 +14,9 @@ from pathlib import Path
 from . import chain as ch
 from .indicators import IST, ist_date
 from .rules import exit_check
+from .paths import DATA, SECRETS
 
-JOURNAL = Path(__file__).resolve().parent.parent / "data" / "journal.jsonl"
+JOURNAL = DATA / "journal.jsonl"
 
 
 def journal(event: str, **kw) -> None:

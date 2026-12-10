@@ -58,7 +58,7 @@ sudo docker run -d --name desk --restart unless-stopped --network host --env-fil
   -v "$DATA/data:/app/data" -v "$DATA/secrets:/app/.secrets" desk >/dev/null
 
 if [ ! -f "$DATA/secrets/users.json" ]; then
-  echo "== your admin login (username + password for the desk; you add friends later on the desk's Users page)"
+  echo "== your admin login (username + password; add up to 2 more users later on the Users page, each with their own Groww)"
   read -rp "Admin username: " ADMIN_USER
   sudo docker run --rm -it -v "$DATA/secrets:/app/.secrets" desk python -m app.users add "$ADMIN_USER" --admin
   sudo docker restart desk >/dev/null

@@ -130,6 +130,12 @@ Users (user, 2026-12-10, `app/users.py`): once .secrets/users.json has a user, e
 password (Mac and server); PBKDF2 hashes only; roles admin (owner) / viewer (friends: read-only; ADMIN_ONLY paths in
 server_mode). Admin manages users at /admin/users; first admin via `.venv/bin/python -m app.users add --admin` (the user
 types it; Claude never sets passwords). local_mcp sends X-Desk-Token (.secrets/local_token). Hosted flag: DESK_HOSTED=1.
+Multi-user (user, 2026-12-10, supersedes "viewer friends"): `app/gateway.py` on :8000 does the login and runs ONE DESK PER
+USER (app.main child processes on 127.0.0.1:81xx, port in users.json), max 3 users (`users.MAX_USERS`). Each user has their
+own Groww login, paper trades, journal, history and Stop-trading switch (data/kill_switch.json per desk); rules are shared.
+First admin = original data/ + .secrets/ (`home: root`); others data/users/<name>/ + .secrets/users/<name>/ (`app/paths.py`,
+env DESK_DATA / DESK_SECRETS). Desks only accept requests with the gateway's DESK_GATEWAY_TOKEN header. Admin = Users page.
+Groww Mac callback listener (52155) lives in the gateway. Live orders per user are NOT built (paper only).
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).

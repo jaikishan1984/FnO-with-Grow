@@ -18,20 +18,20 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import httpx
+from .paths import DATA, SECRETS
 
 MCP_URL = "https://mcp.groww.in/mcp/"
 # Groww's registration returns a shared client that only allows fixed redirect URIs; this local one is on its
 # list. The desk runs a tiny listener on this port that forwards the login back to the main app.
 GROWW_CALLBACK = "http://localhost:52155/oauth/callback"
 RESOURCE_META = "https://mcp.groww.in/.well-known/oauth-protected-resource"
-SECRETS = Path(__file__).resolve().parent.parent / ".secrets"
 CLIENT_FILE = SECRETS / "groww_client.json"
 TOKEN_FILE = SECRETS / "groww_token.json"
 PENDING_FILE = SECRETS / "groww_pending.json"   # in-flight login (state -> PKCE verifier), survives restarts
 
 
 def _save(path: Path, data: dict) -> None:
-    SECRETS.mkdir(exist_ok=True)
+    SECRETS.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2))
     path.chmod(0o600)
 
