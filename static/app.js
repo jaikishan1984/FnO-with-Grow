@@ -209,7 +209,7 @@ async function refresh() {
   if (S.dry_run) { $("feed").textContent = "PRACTICE (scripted data)" + (S.auto ? " · AUTO" : ""); $("feed").className = "pill practice"; }
   else if (S.auth.authorized && !S.status) { $("feed").textContent = "Groww live ✓" + (S.auto ? " · AUTO PAPER" : ""); $("feed").className = "pill ok"; }
   else { $("feed").textContent = "Groww not connected"; $("feed").className = "pill bad"; }
-  $("authBtn").style.display = S.auth.authorized ? "none" : "";
+  $("authBtn").style.display = S.auth.authorized || window.VIEWER ? "none" : "";
   const killed = !!(S.guardrails && S.guardrails.kill_switch && !S.dry_run);
   $("killBtn").textContent = killed ? "▶ Start trading again" : "■ Stop trading today";
   $("killBtn").className = killed ? "resume" : "danger";
@@ -335,3 +335,11 @@ function renderLevels() {
   setHTML("levels", lv(`Yesterday high · ${esc(L.prev_day)}`, L.prev_high) + lv("Yesterday close", L.prev_close)
     + lv("Yesterday low", L.prev_low) + lv("Today open", L.today_open, true));
 }
+
+
+// user, 2026-12-10: who is logged in · Users (admin) · Log out. Viewers can look but not change the desk.
+fetch("/api/me").then((r) => r.json()).then((me) => {
+  if (!me.login) return;
+  setHTML("who", `👤 ${esc(me.name)}${me.role === "admin" ? ` <a href="/admin/users">Users</a>` : " · view only"} <a href="/logout">Log out</a>`);
+  if (me.role !== "admin") { window.VIEWER = true; $("killBtn").style.display = "none"; $("authBtn").style.display = "none"; }
+}).catch(() => {});

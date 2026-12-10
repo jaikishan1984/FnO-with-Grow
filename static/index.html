@@ -22,6 +22,7 @@
   .pill.ok { color:var(--up); border-color:#1d4d47; } .pill.bad { color:var(--down); border-color:#5a2726; }
   .pill.practice { color:#fff; background:var(--purple); border-color:var(--purple); font-weight:600; }
   .spacer { flex:1; }
+  .who { font-size:13px; color:var(--mute); } .who a { color:var(--accent); text-decoration:none; margin-left:8px; }
   .levels { display:flex; gap:8px; flex-wrap:wrap; margin-top:-6px; }
   .levels:empty { display:none; }
   .lv { background:var(--panel); border-radius:12px; padding:6px 12px; min-width:118px; }
@@ -248,6 +249,7 @@
     <span class="spacer"></span>
     <button id="authBtn" class="primary" style="display:none">Connect Groww</button>
     <button class="danger" id="killBtn" title="Stop all new trades today">■ Stop trading today</button>
+    <span class="who" id="who"></span>
   </header>
   <!-- user, 2026-12-10: yesterday's high / close / low and today's open, right under the spot price -->
   <div class="levels" id="levels"></div>
@@ -311,6 +313,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261210g"></script>
+<script src="/static/app.js?v=20261210h"></script>
 </body>
 </html>

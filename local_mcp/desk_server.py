@@ -7,8 +7,11 @@ Registered in .mcp.json as "nifty-desk". Requires the desk running on localhost:
 import json
 import sys
 import urllib.request
+from pathlib import Path
 
 BASE = "http://127.0.0.1:8000"
+# the desk asks for a login once users exist; its own local tools use the local token instead (read-only viewer)
+_TOK = Path(__file__).resolve().parent.parent / ".secrets" / "local_token"
 
 TOOLS = [
     {"name": "desk_state", "description": "Current desk state: spot, data source, Groww auth, mode, guardrails, setup readiness (each rule condition pass/fail with values), recent signals and positions.",
@@ -28,7 +31,8 @@ TOOLS = [
 
 def get(path: str):
     try:
-        with urllib.request.urlopen(BASE + path, timeout=20) as r:
+        req = urllib.request.Request(BASE + path, headers={"X-Desk-Token": _TOK.read_text().strip()} if _TOK.exists() else {})
+        with urllib.request.urlopen(req, timeout=20) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         return {"error": e.code, "detail": e.read().decode()[:1000]}

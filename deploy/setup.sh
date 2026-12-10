@@ -24,15 +24,8 @@ echo "== code"
 if [ -d "$APP/.git" ]; then sudo git -C "$APP" pull -q; else sudo git clone -q "$REPO" "$APP"; fi
 sudo mkdir -p "$DATA/data" "$DATA/secrets"
 
-if [ ! -f "$DATA/env" ]; then
-  echo "== desk password (you'll type it on your phone/laptop to open the desk; at least 10 characters)"
-  while true; do
-    read -rsp "New desk password: " P1; echo
-    read -rsp "Same again: " P2; echo
-    [ "$P1" = "$P2" ] && [ ${#P1} -ge 10 ] && break
-    echo "They didn't match or it's shorter than 10 characters. Try again."
-  done
-  printf 'DESK_PASSWORD=%s\n' "$P1" | sudo tee "$DATA/env" >/dev/null
+if [ ! -f "$DATA/env" ]; then   # hosted mode on (gzip, copy-paste Groww login); logins are users (below)
+  echo "DESK_HOSTED=1" | sudo tee "$DATA/env" >/dev/null
   sudo chmod 600 "$DATA/env"
 fi
 
@@ -63,6 +56,13 @@ sudo docker build -q -t desk "$APP" >/dev/null
 sudo docker rm -f desk >/dev/null 2>&1 || true
 sudo docker run -d --name desk --restart unless-stopped --network host --env-file "$DATA/env" \
   -v "$DATA/data:/app/data" -v "$DATA/secrets:/app/.secrets" desk >/dev/null
+
+if [ ! -f "$DATA/secrets/users.json" ]; then
+  echo "== your admin login (username + password for the desk; you add friends later on the desk's Users page)"
+  read -rp "Admin username: " ADMIN_USER
+  sudo docker run --rm -it -v "$DATA/secrets:/app/.secrets" desk python -m app.users add "$ADMIN_USER" --admin
+  sudo docker restart desk >/dev/null
+fi
 
 echo "== checking"
 for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/healthz >/dev/null && break; sleep 2; done

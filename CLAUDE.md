@@ -126,6 +126,10 @@ runs at the first tick of a new IST day: it archives yesterday to data/archive/<
 hours, first_hour, opening) and clears desk, replay, pulse and notes. The day is also archived at 15:30, and `backfill()`
 rebuilds missed days from the journal and data/catchup on start. Page /history (month → week Mon–Fri → day); a day opens
 /trades?date=. Data older than 31 days is pruned (archive, reports, pulse, catchup, glitches, journal lines).
+Users (user, 2026-12-10, `app/users.py`): once .secrets/users.json has a user, every page/API needs username +
+password (Mac and server); PBKDF2 hashes only; roles admin (owner) / viewer (friends: read-only; ADMIN_ONLY paths in
+server_mode). Admin manages users at /admin/users; first admin via `.venv/bin/python -m app.users add --admin` (the user
+types it; Claude never sets passwords). local_mcp sends X-Desk-Token (.secrets/local_token). Hosted flag: DESK_HOSTED=1.
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).

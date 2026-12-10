@@ -1,7 +1,11 @@
-"""Hosted mode (user, 2026-12-09: run the desk on a free cloud server, use it from phone or any computer).
+"""Login + hosted mode.
 
-Turned on by the environment variable DESK_PASSWORD (set on the server only; on the Mac nothing changes):
-- every page and API needs the desk password: a signed session cookie (HttpOnly, SameSite=Lax, Secure on HTTPS);
+Login (user, 2026-12-10): as soon as a user exists in .secrets/users.json (app/users.py), every page and API needs a
+username + password, on the Mac too: a signed session cookie per user (HttpOnly, SameSite=Lax, Secure on HTTPS),
+30 days, ended by a password change. Admin = the owner; viewers (friends) can look but not change anything.
+Older servers without users keep working with DESK_PASSWORD (log in as "admin").
+
+Hosted mode (user, 2026-12-09: free cloud server, use from phone): env DESK_HOSTED=1 (or DESK_PASSWORD) on the server:
 - Groww login is "paste-back": Groww only allows its fixed localhost return address, so after logging in on groww.in
   the browser lands on a localhost page that doesn't load; the user copies that address and pastes it into the desk,
   which finishes the login (the PKCE verifier never leaves the server).
@@ -20,8 +24,12 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from . import users
+
 PASSWORD = os.environ.get("DESK_PASSWORD", "")
-ON = bool(PASSWORD)
+ON = bool(PASSWORD or os.environ.get("DESK_HOSTED"))   # hosted server (gzip, paste-back Groww login)
+# only the admin may change the desk: Groww login/logout, stop trading, approve/reject, practice runs, users
+ADMIN_ONLY = ("/auth/", "/api/kill", "/api/signals/", "/api/dryrun/", "/api/groww/call", "/admin")
 KEY_FILE = Path(__file__).resolve().parent.parent / ".secrets" / "session_key"
 COOKIE = "desk_session"
 DAYS = 30
@@ -34,20 +42,34 @@ def _key() -> bytes:
         KEY_FILE.parent.mkdir(exist_ok=True)
         KEY_FILE.write_text(secrets.token_hex(32))
         KEY_FILE.chmod(0o600)
-    # changing DESK_PASSWORD logs everyone out
     return hashlib.sha256(KEY_FILE.read_text().strip().encode() + PASSWORD.encode()).digest()
 
 
-def _sign(exp: int) -> str:
-    return f"{exp}.{hmac.new(_key(), str(exp).encode(), hashlib.sha256).hexdigest()}"
+def auth_on() -> bool:
+    return users.any_users() or bool(PASSWORD)
 
 
-def _valid(tok: str | None) -> bool:
+def _fp(name: str) -> str:
+    if users.any_users():
+        return users.fingerprint(name)
+    return hashlib.sha256(PASSWORD.encode()).hexdigest()[:16] if name == "admin" and PASSWORD else ""
+
+
+def _sign(name: str, exp: int) -> str:
+    sig = hmac.new(_key(), f"{name}|{exp}|{_fp(name)}".encode(), hashlib.sha256).hexdigest()
+    return f"{name}:{exp}:{sig}"
+
+
+def session_user(tok: str | None) -> dict | None:
+    """{"name", "role"} for a valid cookie, else None."""
     try:
-        exp, _ = (tok or "").split(".", 1)
-        return int(exp) > time.time() and hmac.compare_digest(tok, _sign(int(exp)))
+        name, exp, _ = (tok or "").split(":", 2)
+        if int(exp) <= time.time() or not _fp(name) or not hmac.compare_digest(tok, _sign(name, int(exp))):
+            return None
     except ValueError:
-        return False
+        return None
+    u = users.get(name)
+    return {"name": name, "role": u.get("role", "viewer") if u else "admin"}
 
 
 PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -65,10 +87,12 @@ a.btn.alt{{background:#2c2c2e}} .err{{color:#ff453a;font-size:14px}} ol{{padding
 
 
 def login_page(error: str = "") -> HTMLResponse:
-    body = (f"<h1>Nifty Options Desk</h1><p>Enter the desk password.</p>"
+    body = (f"<h1>Nifty Options Desk</h1><p>Log in with your username and password.</p>"
             + (f'<div class="err">{escape(error)}</div>' if error else "")
-            + '<form method="post" action="/login"><input type="password" name="password" autofocus autocomplete="current-password">'
-            '<button>Open the desk</button></form>')
+            + '<form method="post" action="/login">'
+            '<input name="username" placeholder="Username" autofocus autocomplete="username" autocapitalize="none">'
+            '<input type="password" name="password" placeholder="Password" autocomplete="current-password">'
+            '<button>Log in</button></form>')
     return HTMLResponse(PAGE.format(title="Desk login", body=body), 401 if error else 200)
 
 
@@ -85,23 +109,45 @@ async def login_post(request: Request):
     _fails[:] = [x for x in _fails if now - x < 900]
     if len(_fails) >= 10:  # 10 wrong tries in 15 min: wait
         return login_page("Too many wrong tries. Wait 15 minutes.")
-    if not hmac.compare_digest(str(form_.get("password", "")).encode(), PASSWORD.encode()):
+    name, pw = str(form_.get("username", "")).strip(), str(form_.get("password", ""))
+    if users.any_users():
+        ok = users.verify(name, pw)
+    else:  # older server: the single desk password, user "admin"
+        ok = bool(PASSWORD) and name == "admin" and hmac.compare_digest(pw.encode(), PASSWORD.encode())
+    if not ok:
         _fails.append(now)
         await asyncio.sleep(1)
-        return login_page("Wrong password.")
+        return login_page("Wrong username or password.")
     resp = RedirectResponse("/", 303)
     https = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
-    resp.set_cookie(COOKIE, _sign(int(now) + DAYS * 86400), max_age=DAYS * 86400, httponly=True, samesite="lax", secure=https)
+    resp.set_cookie(COOKIE, _sign(name, int(now) + DAYS * 86400), max_age=DAYS * 86400, httponly=True, samesite="lax", secure=https)
+    return resp
+
+
+def logout():
+    resp = RedirectResponse("/login", 303)
+    resp.delete_cookie(COOKIE)
     return resp
 
 
 async def guard(request: Request, call_next):
-    """Middleware: everything except the login page needs a valid session."""
-    if not ON or request.url.path in OPEN_PATHS or _valid(request.cookies.get(COOKIE)):
+    """Middleware: once users exist, everything except the login page needs a valid session; admin-only paths need
+    the admin. The desk's own local tools (local_mcp, on this machine) send X-Desk-Token and read as a viewer."""
+    path = request.url.path
+    if not auth_on() or path in OPEN_PATHS:
+        request.state.user = {"name": "local", "role": "admin"}
         return await call_next(request)
-    if request.url.path.startswith("/api/") or request.method != "GET":
-        return JSONResponse({"detail": "log in first"}, 401)
-    return RedirectResponse("/login", 303)
+    who = session_user(request.cookies.get(COOKIE))
+    if not who and hmac.compare_digest(request.headers.get("x-desk-token", ""), users.local_token()):
+        who = {"name": "local-tools", "role": "viewer"}
+    if not who:
+        if path.startswith("/api/") or request.method != "GET":
+            return JSONResponse({"detail": "log in first"}, 401)
+        return RedirectResponse("/login", 303)
+    if who["role"] != "admin" and path.startswith(ADMIN_ONLY):
+        return JSONResponse({"detail": "only the desk admin can do this"}, 403)
+    request.state.user = who
+    return await call_next(request)
 
 
 def groww_paste_page(authorize_url: str, error: str = "") -> HTMLResponse:
