@@ -107,6 +107,11 @@ before 10:30) use the live 2-s spot as the last price (`_so_far`), so they match
 Live tiles (user, 2026-12-10): no bare timers. 9:15–10:30 box: observing until 9:45, then a running "so far" verdict
 (`live_verdict`, same 35% rule, 9:15 → now), final at 10:30 (the choppy-day rule still uses only the final). Hourly boxes:
 observing for their first 15 min (`observing`), then "<verdict> so far", final at the hour's end. Display only.
+In-trade rules (user, 2026-12-10, `app/manage.py`, `manage:` in rules.yaml; paper trades, counted + watched; replay
+trades are not managed): target +20 → +30 when pulse 1/5/15 ALL on the trade's side AND the current hour's trend
+(`trend_now`: live hour box, previous final while observing, 9:15–10:30 so-far before 10:30) is with it; stop stays −20;
+once raised it stays. Early exit after 15 min if pulse 5 and 15 are not with the trade, the hour isn't, and the premium
+never got above +10. Changes are journaled as `paper_update` (restored on restart). Untested: pulse has no history.
 Day archive (user, 2026-12-10, `app/archive.py`): the main screen starts BLANK every morning. `rollover()` in main.py
 runs at the first tick of a new IST day: it archives yesterday to data/archive/<date>.json (the /api/trades payload plus
 hours, first_hour, opening) and clears desk, replay, pulse and notes. The day is also archived at 15:30, and `backfill()`

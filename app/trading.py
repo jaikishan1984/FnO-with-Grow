@@ -72,7 +72,7 @@ class Desk:
             e.pop("ts", None)
             if ev == "signal" and e.get("id"):
                 sigs[e["id"]] = e
-            elif ev in ("paper_open", "paper_close") and e.get("id"):
+            elif ev in ("paper_open", "paper_close", "paper_update") and e.get("id"):
                 pos[e["id"]] = {**pos.get(e["id"], {}), **e}
         for x in sigs.values():
             if x.get("status") == "pending":

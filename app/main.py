@@ -20,7 +20,7 @@ from . import catchup
 from .glitches import Glitches
 from . import charges as charges_mod
 from . import chain as ch
-from . import archive, gaps, pulse, server_mode
+from . import archive, gaps, manage, pulse, server_mode
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
 from datetime import datetime, time as dtime, timedelta
@@ -128,6 +128,12 @@ async def tick() -> None:
         S["dry_done"] = True
     desk: Desk = S["desk"]
     c5 = S["candles"]["5m"]
+    if not dry() and any(p["status"] == "open" and p.get("kind") == "paper" for p in desk.positions):
+        # user, 2026-12-10: in-trade rules (target +30 / early exit) from the pulse and the hour's trend
+        pv = pulse.view(t) or {}
+        sides = {w["mins"]: w.get("side") for w in pv.get("windows", []) if "mins" in w}
+        for note in manage.apply(desk, t, sides, trend_now(t, rules), rules.get("manage", {}), (S["chain"] or {}).get("spot")):
+            S["manage_log"] = (S.get("manage_log") or [])[-20:] + [note]
     desk.mark(S["chain"], c5, rules, guard, t)
     desk.expire(guard, t)
     if S["chain"] and S["chain"]["rows"]:
@@ -696,6 +702,7 @@ def day_timeline(t: float) -> dict:
                 "buy": p["entry_premium"], "sell": p.get("exit_premium") if p["status"] == "closed" else p.get("ltp"),
                 "status": p["status"], "reason": p.get("exit_reason"), "pnl_inr": round(p.get("pnl_inr") or 0),
                 "quality": _quality(p).get("label"), "target": p.get("target_premium"), "stop": p.get("sl_premium"),
+                "manage": p.get("manage_note"), "extended": bool(p.get("extended")),
                 **trading.moves(p)}
 
     def money(r):  # money put in, charges split like a contract note, net after charges
@@ -898,7 +905,8 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                           (f"NIFTY {op['entry_spot']:.0f} → {op['spot_now']:.0f} ({(1 if op['side'] == 'CE' else -1) * (op['spot_now'] - op['entry_spot']):+.0f} pts) for {op['pnl_pts']:+.1f} option pts. "
                            if op.get("spot_now") and op.get("entry_spot") else "")
                           + "The desk exits at the target, the stop or 15:20."
-                          + (f"  ({op['note']})" if op.get("note") else "")], "quality": _quality(op) or None}
+                          + (f"  ({op['note']})" if op.get("note") else ""),
+                          manage_line(op, rules)], "quality": _quality(op) or None}
     last = next((p for p in desk.positions if p["status"] == "closed"), None)
     if last and t - last["closed"] < 600:
         good = last["pnl_inr"] > 0
@@ -1251,6 +1259,46 @@ def _so_far(c5: list[dict], t: float) -> tuple[float, float, float]:
     if sp:
         last, hi, lo = sp, max(hi, sp), min(lo, sp)
     return last, hi, lo
+
+
+PULSE_WORD = {"ce": "CALL", "pe": "PUT", "stuck": "stuck", "mixed": "mixed", None: "…"}
+
+
+def manage_line(p: dict, rules: dict) -> str:
+    """One line on the open trade (user, 2026-12-10): what the in-trade rules see right now."""
+    m, cfg = p.get("manage_now"), rules.get("manage", {})
+    if not cfg.get("enabled", True) or not m:
+        return ""
+    pl = " / ".join(PULSE_WORD.get(m["pulse"].get(k)) for k in ("1", "5", "15"))
+    tr = {"green": "trending up", "red": "trending down", "neutral": "neutral", "choppy": "choppy"}.get(m["trend"], "forming")
+    if p.get("extended"):
+        state = f"🎯 Target raised to +{cfg.get('extend_target_points', 30):.0f}"
+    elif m["pulse_all_with"] and m["trend_with"]:
+        state = "both with the trade"
+    else:
+        state = (f"target goes to +{cfg.get('extend_target_points', 30):.0f} when pulse 1/5/15 and the hour all agree; "
+                 f"cut after {cfg.get('early_exit_after_min', 15):.0f} min if neither is with it and it never passed "
+                 f"+{cfg.get('early_exit_max_gain', 10):.0f}")
+    return f"In-trade check: pulse 1/5/15 min {pl} · hour {tr} → {state}"
+
+
+def trend_now(t: float, rules: dict) -> str | None:
+    """The current hour's trend for the in-trade rules (user, 2026-12-10): before 10:30 the 9:15–10:30 box so far
+    (green / red / choppy); later the current hour's box, or the previous hour's final verdict while the current
+    hour is still in its first 15 observing minutes."""
+    hb = hour_boxes(t, rules, None)
+    live = [h for h in hb if not h["done"]]
+    if live and live[-1]["kind"] != "wait" and not live[-1].get("observing"):
+        return live[-1]["kind"]
+    done = [h for h in hb if h["done"]]
+    if done:
+        return done[-1]["kind"]
+    fh = first_hour_box(t, rules)
+    if fh and fh.get("efficiency") is not None:
+        if not fh["done"] and not fh.get("live_verdict"):
+            return None
+        return ("green" if fh["net"] > 0 else "red") if fh["efficiency"] >= fh["need"] else "choppy"
+    return None
 
 
 def day_verdict(t: float, rules: dict, tl: dict | None, hours: list[dict], fh: dict | None) -> dict | None:

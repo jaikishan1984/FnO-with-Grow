@@ -166,7 +166,8 @@ function card(r) {
         <div class="mid"><div class="ar">→</div>${r.mins != null ? r.mins + " min" : live ? "running" : ""}</div>
         <div class="pt r"><small>${live ? "Now" : "Exit"}</small><b>${r.out || "—"}</b><div>₹${fmt(r.sell)} · NIFTY ${r.nifty_out ? Math.round(r.nifty_out) : "—"}</div></div>
       </div>
-      ${r.target != null || r.stop != null ? `<div class="plan">Plan: target ₹${fmt(r.target)} · stop ₹${fmt(r.stop)}</div>` : ""}
+      ${r.target != null || r.stop != null ? `<div class="plan">Plan: target ₹${fmt(r.target)}${r.extended ? " (raised to +30)" : ""} · stop ₹${fmt(r.stop)}</div>` : ""}
+      ${r.manage ? `<div class="plan" style="color:${r.extended ? "var(--up)" : "var(--warn)"}">${r.extended ? "🎯" : "✂️"} ${esc(r.manage)}</div>` : ""}
       ${spark(r, D.candles || [])}
       <div class="nums">
         <div><small>Option pts</small><b class="${cls(r.option_pts)}">${r.option_pts == null ? "—" : (r.option_pts > 0 ? "+" : "") + fmt(r.option_pts, 1)}</b></div>

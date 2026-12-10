@@ -315,6 +315,12 @@ exits:
   min_sl_points: 15
   max_sl_points: 60
 
+# User, 2026-12-10: rules that start only AFTER a paper trade is entered (counted and watched), app/manage.py.
+# Target +30: pulse 1/5/15 min ALL on the trade's side AND the current hour trending its way (stop stays −20).
+# Early exit: after 15 min, if the 5- and 15-min pulse and the hour's trend are not with the trade and the premium
+# never got above +10, cut it at the current price. The pulse has no history, so this is tested live on paper.
+manage: {enabled: true, extend_target_points: 30, early_exit_after_min: 15, early_exit_max_gain: 10}
+
 backtest:
   max_trades_per_day: 1      # the test scored the first signal of each day
   min_minutes_between_trades: 30
