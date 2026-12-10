@@ -35,9 +35,12 @@ async function loadCandles(tf) {
   const ln = (arr) => d.candles.map((b, i) => (arr[i] == null ? null : { time: b.t + IST, value: arr[i] })).filter(Boolean);
   c.e9.setData(ln(d.ema9)); c.e15.setData(ln(d.ema15)); c.e20.setData(ln(d.ema20));
   if (tf === "5m" && S) {
-    const sig = S.signals.filter((s) => s.strike && ["pending", "approved", "blocked", "expired", "rejected", "skipped"].includes(s.status));
-    c.candles.setMarkers(sig.map((s) => ({ time: s.bar_time + IST, position: s.side === "CE" ? "belowBar" : "aboveBar",
-      color: s.side === "CE" ? "#26a69a" : "#ef5350", shape: s.side === "CE" ? "arrowUp" : "arrowDown", text: s.side === "CE" ? "CALL" : "PUT" })).sort((a, b) => a.time - b.time));
+    // user, 2026-12-10: mark only the trades actually taken (same list as the counts above), not blocked signals
+    // (e.g. a signal while another trade was still open). Watched-after-14:30 trades are marked faintly.
+    const pos = (S.positions || []).filter((p) => p.entry_bar);
+    c.candles.setMarkers(pos.map((p) => ({ time: p.entry_bar + IST, position: p.side === "CE" ? "belowBar" : "aboveBar",
+      color: p.observed ? "#bf5af2" : p.side === "CE" ? "#26a69a" : "#ef5350", shape: p.side === "CE" ? "arrowUp" : "arrowDown",
+      text: (p.side === "CE" ? "CALL" : "PUT") + (p.observed ? " (watched)" : "") })).sort((a, b) => a.time - b.time));
   }
   $("src15").textContent = d.feed === "dryrun" ? "practice data" : "Groww live";
 }
