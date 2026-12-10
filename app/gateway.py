@@ -21,6 +21,7 @@ import contextlib
 import os
 import secrets
 import signal
+import subprocess
 import sys
 import time
 from html import escape
@@ -45,7 +46,7 @@ class Desk:
     def __init__(self, name: str, port: int, data, secrets_dir):
         self.name, self.port, self.data, self.secrets = name, port, data, secrets_dir
         self.token = secrets.token_hex(24)
-        self.proc: asyncio.subprocess.Process | None = None
+        self.proc: subprocess.Popen | None = None
         self.stopping = False
         self.task: asyncio.Task | None = None
 
@@ -58,11 +59,11 @@ class Desk:
                 env["DESK_DATA"], env["DESK_SECRETS"] = str(self.data), str(self.secrets)
                 self.secrets.mkdir(parents=True, exist_ok=True, mode=0o700)
             t0 = time.time()
-            self.proc = await asyncio.create_subprocess_exec(
-                sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(self.port),
-                "--log-level", "warning", cwd=str(ROOT), env=env)
+            # plain subprocess + a thread: works on macOS, Linux and Windows (any asyncio loop)
+            self.proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1",
+                                          "--port", str(self.port), "--log-level", "warning"], cwd=str(ROOT), env=env)
             _save_pids()
-            await self.proc.wait()
+            await asyncio.to_thread(self.proc.wait)
             if self.stopping:
                 break
             print(f"[gateway] desk of {self.name} stopped (code {self.proc.returncode}); restarting", flush=True)
@@ -71,11 +72,11 @@ class Desk:
 
     async def stop(self) -> None:
         self.stopping = True
-        if self.proc and self.proc.returncode is None:
+        if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
-                await asyncio.wait_for(self.proc.wait(), 10)
-            except asyncio.TimeoutError:
+                await asyncio.to_thread(self.proc.wait, 10)
+            except subprocess.TimeoutExpired:
                 self.proc.kill()
         if self.task:
             self.task.cancel()
@@ -94,7 +95,7 @@ def _save_pids() -> None:
 
 def _kill_leftovers() -> None:
     """Desks left running by a gateway that died without cleaning up would hold their ports."""
-    if not PIDS.exists():
+    if not PIDS.exists() or os.name == "nt":  # Windows: Ctrl-C in the window already stops the desks
         return
     for p in PIDS.read_text().split():
         with contextlib.suppress(Exception):
@@ -112,7 +113,7 @@ async def sync_desks() -> None:
         await LEGACY.stop()
         LEGACY = None
     if not all_users and not LEGACY:
-        LEGACY = Desk("local", 8101, None, None)
+        LEGACY = Desk("local", users.PORT_BASE, None, None)
         LEGACY.task = asyncio.create_task(LEGACY.run())
     for name in list(DESKS):
         if name not in all_users:
@@ -177,7 +178,7 @@ def _who(request: Request) -> dict | None:
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True, "desks": {n: bool(d.proc and d.proc.returncode is None) for n, d in DESKS.items()}}
+    return {"ok": True, "desks": {n: bool(d.proc and d.proc.poll() is None) for n, d in DESKS.items()}}
 
 
 @app.get("/login", response_class=HTMLResponse)

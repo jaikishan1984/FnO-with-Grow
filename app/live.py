@@ -30,6 +30,7 @@ import json
 import os
 import struct
 import subprocess
+import sys
 import time
 from datetime import date, datetime, timedelta
 
@@ -108,7 +109,7 @@ def alert(msg: str, level: str = "error") -> None:
     a.append({"t": time.time(), "msg": msg, "level": level})
     del a[:-30]
     journal("live_alert", msg=msg, level=level)
-    if level in ("error", "warn") and not os.environ.get("DESK_HOSTED") and not os.environ.get("DESK_PASSWORD"):
+    if level in ("error", "warn") and sys.platform == "darwin" and not os.environ.get("DESK_HOSTED") and not os.environ.get("DESK_PASSWORD"):
         try:  # Mac: a notification with sound, so it's seen even when the desk isn't on screen
             safe = msg.replace('"', "'")[:200]
             subprocess.Popen(["osascript", "-e", f'display notification "{safe}" with title "Nifty desk: LIVE" sound name "Sosumi"'],

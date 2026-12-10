@@ -4,7 +4,7 @@ Localhost FastAPI app for intraday NIFTY option signals, with Groww's official M
 (`https://mcp.groww.in/mcp/`, OAuth) as broker and data source.
 
 ## Run
-`./run.sh` starts it on http://localhost:8000. Python 3.15 venv in `.venv`; the official `mcp` SDK doesn't build on 3.15,
+`./run.sh` (Mac/Linux) or `run.bat` (Windows, Python 3.10+) starts it on http://localhost:8000; both set PYTHONUTF8=1. Python 3.15 venv in `.venv`; the official `mcp` SDK doesn't build on 3.15,
 so the MCP client (`app/mcp_client.py`) and local server (`local_mcp/desk_server.py`) are hand-written JSON-RPC.
 
 ## Layout

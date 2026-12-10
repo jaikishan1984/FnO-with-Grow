@@ -12,6 +12,15 @@ Data comes only from **Groww's official MCP server** (you log in with your own G
 
 ---
 
+
+## Windows (friend's PC)
+Needs **Python 3.10+** (python.org, tick "Add python.exe to PATH") and **Git**. In Command Prompt:
+```
+git clone https://github.com/jaikishan1984/FnO-with-Grow.git && cd FnO-with-Grow && run.bat
+```
+First run installs the packages (about a minute) and opens http://localhost:8000. Next time: double-click `run.bat`.
+Click **Connect Groww** and log in with your own Groww account. Your data and Groww login stay on your PC.
+
 ## What it does
 
 - **9:15–9:30 · Opening:** first tile shows the 9:15–9:30 result (🟢 GREEN / 🔴 RED / ⚪ NEUTRAL) from a 10-indicator meter.

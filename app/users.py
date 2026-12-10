@@ -30,6 +30,7 @@ ITER = 200_000
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 MIN_PW = 8
 MAX_USERS = 3          # user, 2026-12-10
+PORT_BASE = int(__import__("os").environ.get("DESK_PORT_BASE", "8101"))   # desks listen on 127.0.0.1:8101…
 
 
 def _load() -> dict:
@@ -78,7 +79,7 @@ def layout() -> dict:
     used = {v.get("port") for v in u.values()}
     for k in sorted(u):
         if not u[k].get("port"):
-            u[k]["port"] = next(p for p in range(8101, 8200) if p not in used)
+            u[k]["port"] = next(p for p in range(PORT_BASE, PORT_BASE + 99) if p not in used)
             used.add(u[k]["port"])
             changed = True
     if changed:
