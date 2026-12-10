@@ -204,6 +204,7 @@ async function refresh() {
   try { S = await r.json(); } catch { $("feed").textContent = "desk error · retrying"; $("feed").className = "pill bad"; return false; }
   $("price").textContent = fmt(S.spot);
   renderLevels();
+  renderLive();
   $("clock").textContent = new Date((S.now + IST) * 1000).toISOString().slice(11, 16) + " IST";
   if (S.day) { $("date").textContent = S.day.label; $("expiry").style.display = S.day.expiry_day ? "" : "none"; }
   if (S.dry_run) { $("feed").textContent = "PRACTICE (scripted data)" + (S.auto ? " · AUTO" : ""); $("feed").className = "pill practice"; }
@@ -324,6 +325,22 @@ function renderPulse() {
 
 
 // user, 2026-12-10: yesterday's high / close / low (plain prices) and today's open (with the spot's distance) under the spot
+// user, 2026-12-11: live trading on Groww: header chip + red banner for anything that needs the user
+function renderLive() {
+  const L = S.live; const chip = $("livechip"), ban = $("livebanner");
+  if (!L || !chip) return;
+  const ipBad = L.ip_ok === false;
+  chip.textContent = L.on ? (ipBad ? "LIVE · IP changed ⚠" : "🔴 LIVE") : (L.configured ? "Live: off" : "Live: set up");
+  chip.className = "livechip" + (L.on ? (ipBad ? " warn" : " on") : "");
+  const now = Date.now() / 1000;
+  const msgs = [];
+  (L.needs_action || []).forEach((t) => msgs.push(`⚠ CLOSE ${esc(t.symbol)} YOURSELF in the Groww app: the desk's sell was rejected.`));
+  if (L.on && ipBad) msgs.push(`⚠ Your internet IP changed: ${esc(L.ip_registered)} → ${esc(L.ip_now)}. Groww will reject orders, so new live trades are PAUSED. Register the new IP on Groww, then confirm it on the <a href="/live">Live page</a>.`);
+  (L.alerts || []).filter((a) => a.level === "error" && now - a.t < 1800).slice(-2).forEach((a) => msgs.push(esc(a.msg)));
+  ban.hidden = !msgs.length;
+  ban.innerHTML = msgs.map((m) => `<div>${m}</div>`).join("");
+}
+
 function renderLevels() {
   const L = S.levels;
   if (!L) { setHTML("levels", ""); return; }

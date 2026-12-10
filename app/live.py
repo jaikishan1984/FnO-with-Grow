@@ -1,0 +1,471 @@
+"""Live orders on Groww (user, 2026-12-11: Groww Trade API, TOTP login, FULLY AUTOMATIC, no ₹ day cap, every user
+can go live on their own desk with their own key).
+
+The desk keeps deciding trades exactly as in paper (rules, one at a time, last entry 14:30, square-off 15:00, the
+in-trade rules). This module MIRRORS every counted paper trade into real orders:
+
+  1. entry   : BUY MARKET, NRML, 1 lot (lot size from Groww's instrument list), right after the desk takes the trade
+  2. at fill : the paper trade adopts the real fill price; an OCO order goes to Groww: target +20 / stop −20 option pts
+               (held by Groww, so it protects the trade even if the Mac sleeps, the internet drops or the IP changes)
+  3. target raised to +30 by the in-trade rules → the OCO target is modified
+  4. desk exits (early exit, 15:00 square-off) → OCO cancelled, SELL MARKET for what Groww says is still held
+  5. OCO hit at Groww → the paper trade is closed at the real fill
+  Before ANY sell the desk asks Groww how many lots are still held and never sells more (no accidental short).
+
+Watched trades (after 14:30), replay/adopted trades and trades from before Live was switched on are never sent.
+Safety: Stop trading (kill switch), Live OFF, or a changed internet IP stop NEW live entries; exits always go out.
+Claude never runs this against Groww: only the user's desk does, after the user saved their key and switched Live on.
+
+Files (per desk): .secrets/groww_trade.json {api_key, totp_secret, ip} (chmod 600), .secrets/groww_trade_token.json,
+data/live.json {on, since}. Groww docs: https://groww.in/trade-api/docs/curl
+"""
+from __future__ import annotations
+
+import base64
+import csv
+import hashlib
+import hmac
+import io
+import json
+import os
+import struct
+import subprocess
+import time
+from datetime import date, datetime, timedelta
+
+import httpx
+
+from .indicators import IST
+from .paths import DATA, SECRETS
+from .trading import journal
+
+BASE = os.environ.get("GROWW_TRADE_BASE", "https://api.groww.in")   # a test server can stand in (tests only)
+INSTRUMENTS_URL = os.environ.get("GROWW_INSTRUMENTS_URL", "https://growwapi-assets.groww.in/instruments/instrument.csv")
+IP_URL = os.environ.get("DESK_IP_URL", "https://api.ipify.org")
+CRED = SECRETS / "groww_trade.json"
+TOKEN = SECRETS / "groww_trade_token.json"
+SWITCH = DATA / "live.json"
+INSTR_DIR = DATA / "instruments"
+DONE = ("EXECUTED", "COMPLETED")
+DEAD = ("REJECTED", "FAILED", "CANCELLED")
+ENTRY_WINDOW = 90   # a paper trade older than this is never sent (restart, sleep, adopted trades)
+
+STATE: dict = {"alerts": [], "ip_now": None, "ip_checked": 0, "ip_ok": None, "last_error": None, "checked": {}}
+
+
+class LiveError(Exception):
+    def __init__(self, msg: str, code: str = ""):
+        super().__init__(msg)
+        self.code = code
+
+
+# ── settings ─────────────────────────────────────────────────────────────────────────────────────────────────────
+def creds() -> dict:
+    try:
+        return json.loads(CRED.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_creds(api_key: str | None, totp_secret: str | None, ip: str) -> None:
+    c = creds()
+    if api_key:
+        c["api_key"] = api_key.strip()
+    if totp_secret:
+        c["totp_secret"] = totp_secret.replace(" ", "").strip().upper()
+    c["ip"] = ip.strip()
+    SECRETS.mkdir(parents=True, exist_ok=True)
+    tmp = CRED.with_suffix(".tmp")
+    tmp.write_text(json.dumps(c))
+    tmp.chmod(0o600)
+    tmp.replace(CRED)
+    TOKEN.unlink(missing_ok=True)
+
+
+def switch() -> dict:
+    try:
+        return json.loads(SWITCH.read_text())
+    except (OSError, ValueError):
+        return {"on": False}
+
+
+def set_switch(on: bool) -> None:
+    SWITCH.write_text(json.dumps({"on": on, "since": time.time()}))
+    journal("live_on" if on else "live_off")
+    alert(("🔴 LIVE trading switched ON: rule trades now place real Groww orders." if on
+           else "Live trading switched OFF: new trades are paper only. An open live trade is still managed."), "info")
+
+
+def configured() -> bool:
+    c = creds()
+    return bool(c.get("api_key") and c.get("totp_secret"))
+
+
+def alert(msg: str, level: str = "error") -> None:
+    a = STATE["alerts"]
+    if a and a[-1]["msg"] == msg and time.time() - a[-1]["t"] < 600:
+        return
+    a.append({"t": time.time(), "msg": msg, "level": level})
+    del a[:-30]
+    journal("live_alert", msg=msg, level=level)
+    if level in ("error", "warn") and not os.environ.get("DESK_HOSTED") and not os.environ.get("DESK_PASSWORD"):
+        try:  # Mac: a notification with sound, so it's seen even when the desk isn't on screen
+            safe = msg.replace('"', "'")[:200]
+            subprocess.Popen(["osascript", "-e", f'display notification "{safe}" with title "Nifty desk: LIVE" sound name "Sosumi"'],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+
+# ── TOTP (RFC 6238, what authenticator apps use) ─────────────────────────────────────────────────────────────────
+def totp(secret: str, t: float | None = None) -> str:
+    key = base64.b32decode(secret.upper() + "=" * (-len(secret) % 8))
+    counter = struct.pack(">Q", int((t or time.time()) // 30))
+    h = hmac.new(key, counter, hashlib.sha1).digest()
+    o = h[-1] & 0x0F
+    return f"{(struct.unpack('>I', h[o:o + 4])[0] & 0x7FFFFFFF) % 1_000_000:06d}"
+
+
+# ── Groww Trade API ───────────────────────────────────────────────────────────────────────────────────────────────
+_cl: dict = {"loop": None, "c": None}
+
+
+def _client_() -> httpx.AsyncClient:
+    import asyncio
+    loop = asyncio.get_running_loop()
+    if _cl["loop"] is not loop:   # one client per event loop
+        _cl.update(loop=loop, c=httpx.AsyncClient(timeout=15))
+    return _cl["c"]
+
+
+def _next_6am() -> float:
+    n = datetime.now(IST)
+    six = n.replace(hour=6, minute=0, second=0, microsecond=0)
+    return (six if n < six else six + timedelta(days=1)).timestamp()
+
+
+async def token(force: bool = False) -> str:
+    if not force:
+        try:
+            tk = json.loads(TOKEN.read_text())
+            if tk.get("exp", 0) - 60 > time.time():
+                return tk["token"]
+        except (OSError, ValueError, KeyError):
+            pass
+    c = creds()
+    if not configured():
+        raise LiveError("Groww Trade API key / TOTP secret not saved (Live page)")
+    r = await _client_().post(f"{BASE}/v1/token/api/access", json={"key_type": "totp", "totp": totp(c["totp_secret"])},
+                           headers={"Authorization": f"Bearer {c['api_key']}", "Content-Type": "application/json",
+                                    "Accept": "application/json", "X-API-VERSION": "1.0"})
+    data = _json(r)
+    p = data.get("payload") if isinstance(data.get("payload"), dict) else data
+    tok = p.get("token") or p.get("access_token")
+    if not tok:
+        raise LiveError(f"Groww login failed: {_err(data) or r.status_code}")
+    exp = _next_6am()
+    try:
+        exp = min(exp, datetime.fromisoformat(str(p["expiry"])).replace(tzinfo=IST).timestamp()) if p.get("expiry") else exp
+    except (ValueError, TypeError):
+        pass
+    TOKEN.write_text(json.dumps({"token": tok, "exp": exp}))
+    TOKEN.chmod(0o600)
+    return tok
+
+
+def _json(r: httpx.Response) -> dict:
+    try:
+        return r.json()
+    except ValueError:
+        return {"status": "FAILURE", "error": {"message": f"HTTP {r.status_code}: {r.text[:200]}"}}
+
+
+def _err(d: dict) -> str:
+    e = d.get("error") or {}
+    return f"{e.get('code', '')} {e.get('message', '')}".strip() if isinstance(e, dict) else str(e)
+
+
+async def call(method: str, path: str, *, params: dict | None = None, body: dict | None = None) -> dict:
+    for attempt in (0, 1):
+        tok = await token(force=attempt == 1)
+        r = await _client_().request(method, f"{BASE}{path}", params=params, json=body,
+                                  headers={"Authorization": f"Bearer {tok}", "Accept": "application/json",
+                                           "X-API-VERSION": "1.0", "Content-Type": "application/json"})
+        d = _json(r)
+        if r.status_code in (401, 403) and attempt == 0 and "GA005" not in _err(d):
+            continue  # token expired: log in again once
+        if r.status_code >= 400 or d.get("status") == "FAILURE":
+            raise LiveError(_err(d) or f"HTTP {r.status_code}", (d.get("error") or {}).get("code", "") if isinstance(d.get("error"), dict) else "")
+        return d.get("payload", d) if isinstance(d, dict) else {}
+    raise LiveError("Groww login failed")
+
+
+async def place(symbol: str, qty: int, side: str, ref: str) -> dict:
+    return await call("POST", "/v1/order/create", body={
+        "trading_symbol": symbol, "quantity": int(qty), "validity": "DAY", "exchange": "NSE", "segment": "FNO",
+        "product": "NRML", "order_type": "MARKET", "transaction_type": side, "order_reference_id": ref})
+
+
+async def detail(oid: str) -> dict:
+    return await call("GET", f"/v1/order/detail/{oid}", params={"segment": "FNO"})
+
+
+async def held(symbol: str) -> int:
+    """Lots still held at Groww for this contract (net quantity of today's position)."""
+    d = await call("GET", "/v1/positions/trading-symbol", params={"trading_symbol": symbol, "segment": "FNO"})
+    return int(sum(float(p.get("quantity") or 0) for p in d.get("positions", []) if p.get("trading_symbol", symbol) == symbol))
+
+
+async def last_sell(symbol: str, after: float) -> float | None:
+    d = await call("GET", "/v1/order/list", params={"segment": "FNO", "page": 0, "page_size": 100})
+    best = None
+    for o in d.get("order_list", []):
+        if o.get("trading_symbol") == symbol and o.get("transaction_type") == "SELL" and o.get("order_status") in DONE \
+                and o.get("average_fill_price"):
+            best = best or o
+    return float(best["average_fill_price"]) if best else None
+
+
+def _tick(x: float) -> str:
+    return f"{max(0.05, round(round(x / 0.05) * 0.05, 2)):.2f}"
+
+
+async def oco_create(symbol: str, qty: int, target: float, stop: float, ref: str) -> dict:
+    return await call("POST", "/v1/order-advance/create", body={
+        "reference_id": ref, "smart_order_type": "OCO", "segment": "FNO", "trading_symbol": symbol, "quantity": int(qty),
+        "net_position_quantity": int(qty), "transaction_type": "SELL",
+        "target": {"trigger_price": _tick(target), "order_type": "MARKET"},
+        "stop_loss": {"trigger_price": _tick(stop), "order_type": "SL_M", "price": None},
+        "product_type": "NRML", "exchange": "NSE", "duration": "DAY"})
+
+
+async def oco_modify_target(oco_id: str, target: float) -> dict:
+    return await call("PUT", f"/v1/order-advance/modify/{oco_id}",
+                      body={"smart_order_type": "OCO", "segment": "FNO", "target": {"trigger_price": _tick(target)}})
+
+
+async def oco_cancel(oco_id: str) -> dict:
+    return await call("POST", f"/v1/order-advance/cancel/FNO/OCO/{oco_id}")
+
+
+# ── instruments: the exact Groww trading symbol and lot size ─────────────────────────────────────────────────────
+_instr: dict = {"day": None, "rows": []}
+
+
+async def instruments() -> list[dict]:
+    day = str(date.today())
+    if _instr["day"] == day:
+        return _instr["rows"]
+    INSTR_DIR.mkdir(parents=True, exist_ok=True)
+    f = INSTR_DIR / f"{day}.csv"
+    if not f.exists():
+        r = await _client_().get(INSTRUMENTS_URL, timeout=60)
+        r.raise_for_status()
+        f.write_text(r.text)
+        for old in INSTR_DIR.glob("*.csv"):
+            if old != f:
+                old.unlink(missing_ok=True)
+    rows = [x for x in csv.DictReader(io.StringIO(f.read_text()))
+            if x.get("segment") == "FNO" and x.get("underlying_symbol") == "NIFTY" and x.get("instrument_type") in ("CE", "PE")]
+    _instr.update(day=day, rows=rows)
+    return rows
+
+
+def _expiry_of(p: dict) -> date | None:
+    try:  # contract like "NIFTY 15 Dec 26050 PE"
+        _, d, mon, *_ = p["contract"].split()
+        n = datetime.now(IST).date()
+        e = datetime.strptime(f"{d} {mon} {n.year}", "%d %b %Y").date()
+        return e if e >= n - timedelta(days=1) else e.replace(year=n.year + 1)
+    except (ValueError, KeyError):
+        return None
+
+
+async def contract(p: dict) -> tuple[str, int]:
+    rows = await instruments()
+    hit = next((x for x in rows if x["trading_symbol"] == p["trading_symbol"]), None)
+    if not hit:
+        exp = _expiry_of(p)
+        hit = next((x for x in rows if x["instrument_type"] == p["side"] and float(x["strike_price"] or 0) == float(p["strike"])
+                    and exp and x["expiry_date"][:10] == exp.isoformat()), None)
+    if not hit:
+        raise LiveError(f"{p['contract']} not found in Groww's instrument list")
+    return hit["trading_symbol"], int(float(hit["lot_size"]))
+
+
+# ── public IP watchdog ───────────────────────────────────────────────────────────────────────────────────────────
+async def check_ip(force: bool = False) -> str | None:
+    if not force and time.time() - STATE["ip_checked"] < 60:
+        return STATE["ip_now"]
+    STATE["ip_checked"] = time.time()
+    try:
+        r = await _client_().get(IP_URL, timeout=8)
+        ip = r.text.strip()
+    except httpx.HTTPError:
+        return STATE["ip_now"]   # can't tell (internet down): keep the last answer
+    reg = creds().get("ip")
+    was = STATE["ip_ok"]
+    STATE["ip_now"], STATE["ip_ok"] = ip, (not reg or ip == reg)
+    if reg and ip != reg and was is not False:
+        alert(f"Your internet IP changed: {reg} → {ip}. Groww will reject orders from this IP. New live trades are PAUSED. "
+              f"Register {ip} on Groww (Trading APIs page), then click “I've registered the new IP” on the Live page.")
+    elif reg and ip == reg and was is False:
+        alert(f"Internet IP is back to the registered {reg}: live trading resumes.", "info")
+    return ip
+
+
+# ── the mirror: paper trade → real orders ────────────────────────────────────────────────────────────────────────
+def _save(p: dict, **kw) -> None:
+    journal("paper_update", id=p["id"], **kw)
+
+
+def _close_paper(p: dict, fill: float, why: str, t: float) -> None:
+    upd = {"exit_premium": round(fill, 2), "pnl_pts": round(fill - p["entry_premium"], 2)}
+    upd["pnl_inr"] = round(upd["pnl_pts"] * p["qty"], 0)
+    if p["status"] == "open":
+        upd.update(status="closed", closed=t, exit_reason=why, exit_spot=p.get("spot_now"))
+    p.update(upd)
+    _save(p, **upd, live=p["live"])
+
+
+async def sync(desk, t: float, guard: dict) -> None:
+    sw = switch()
+    if not configured() or not desk.positions:
+        if sw.get("on"):
+            await check_ip()
+        return
+    await check_ip()
+    for p in desk.positions:
+        L = p.get("live")
+        if not L:
+            if not (sw.get("on") and p["status"] == "open" and p.get("kind") == "paper" and not p.get("observed")
+                    and p.get("opened", 0) >= sw.get("since", 1e18) and t - p.get("opened", 0) < ENTRY_WINDOW):
+                continue
+            if guard.get("kill_switch"):
+                p["live"] = {"state": "skipped", "why": "Stop trading is on"}
+            elif STATE["ip_ok"] is False:
+                p["live"] = {"state": "skipped", "why": f"internet IP changed to {STATE['ip_now']} (not registered)"}
+                alert(f"Trade {p['contract']} NOT sent to Groww: your internet IP changed. It runs as paper only.")
+            else:
+                await _enter(p, t)
+            _save(p, live=p["live"])
+            continue
+        try:
+            await _step(p, L, t)
+        except LiveError as e:
+            STATE["last_error"] = str(e)
+            if L["state"] in ("protected", "exit_sent", "entry_sent"):
+                alert(f"Groww error on the LIVE trade {p['contract']}: {e}. Check it in the Groww app.", "warn")
+
+
+async def _enter(p: dict, t: float) -> None:
+    try:
+        sym, lot = await contract(p)
+        qty = max(1, int(p.get("lots", 1))) * lot
+        o = await place(sym, qty, "BUY", f"D{p['id'][:8]}E1")
+        p["live"] = {"state": "entry_sent", "symbol": sym, "qty": qty, "entry_oid": o.get("groww_order_id"), "sent": t,
+                     "status": o.get("order_status")}
+        alert(f"🔴 LIVE BUY sent: {sym} × {qty} (market).", "info")
+    except (LiveError, httpx.HTTPError) as e:
+        p["live"] = {"state": "failed", "why": str(e)}
+        alert(f"Groww REJECTED the live entry for {p['contract']}: {e}. The trade runs as paper only.")
+
+
+async def _step(p: dict, L: dict, t: float) -> None:
+    st = L["state"]
+    if st == "entry_sent":
+        d = await detail(L["entry_oid"])
+        L["status"] = d.get("order_status")
+        if d.get("order_status") in DONE and d.get("average_fill_price"):
+            fill = float(d["average_fill_price"])
+            shift = fill - p["entry_premium"]
+            p.update(entry_premium=round(fill, 2), target_premium=round(p["target_premium"] + shift, 2),
+                     sl_premium=round(p["sl_premium"] + shift, 2), qty=L["qty"])
+            L.update(state="filled", fill=fill, filled_at=t)
+            _save(p, entry_premium=p["entry_premium"], target_premium=p["target_premium"], sl_premium=p["sl_premium"],
+                  qty=p["qty"], live=L)
+            alert(f"🔴 LIVE bought {L['symbol']} × {L['qty']} at ₹{fill:.2f}.", "info")
+            st = "filled"
+        elif d.get("order_status") in DEAD:
+            L.update(state="failed", why=d.get("remark") or d.get("order_status"))
+            _save(p, live=L)
+            alert(f"Groww {d.get('order_status')} the live entry for {p['contract']}: {d.get('remark') or ''}. Paper only.")
+            return
+        elif t - L.get("sent", t) > 60 and not L.get("slow_alerted"):
+            L["slow_alerted"] = True
+            alert(f"The live BUY for {p['contract']} isn't filled after a minute ({d.get('order_status')}). Check the Groww app.", "warn")
+            return
+        else:
+            return
+    if st == "filled":
+        if p["status"] == "open":
+            o = await oco_create(L["symbol"], L["qty"], p["target_premium"], p["sl_premium"], f"D{p['id'][:8]}O1")
+            L.update(state="protected", oco_id=o.get("smart_order_id"), oco_target=p["target_premium"], oco_stop=p["sl_premium"])
+            _save(p, live=L)
+            alert(f"Target ₹{p['target_premium']:.2f} and stop-loss ₹{p['sl_premium']:.2f} placed at Groww (OCO).", "info")
+            return
+        L["state"] = "protected"  # the desk already closed it: go straight to the exit
+        st = "protected"
+    if st == "protected":
+        if p["status"] == "open":
+            if L.get("oco_id") and abs(p["target_premium"] - L.get("oco_target", 0)) >= 0.05:
+                await oco_modify_target(L["oco_id"], p["target_premium"])
+                L["oco_target"] = p["target_premium"]
+                _save(p, live=L)
+                alert(f"Groww target moved to ₹{p['target_premium']:.2f} (in-trade rule).", "info")
+            if t - STATE["checked"].get(p["id"], 0) >= 5:
+                STATE["checked"][p["id"]] = t
+                if await held(L["symbol"]) <= 0:  # Groww's OCO already sold it
+                    fill = await last_sell(L["symbol"], L.get("filled_at", 0)) or p.get("ltp") or p["entry_premium"]
+                    why = "target at Groww" if fill >= p["entry_premium"] else "stop loss at Groww"
+                    L.update(state="closed", exit_fill=fill, exit_by="groww_oco")
+                    _close_paper(p, fill, why, t)
+                    alert(f"LIVE trade closed by Groww ({why}) at ₹{fill:.2f}.", "info")
+            return
+        # the desk decided to exit (early exit, square-off, candle exit, target/stop seen first by the desk)
+        if L.get("oco_id"):
+            try:
+                await oco_cancel(L["oco_id"])
+            except LiveError:
+                pass  # already triggered or done
+        n = await held(L["symbol"])
+        if n <= 0:
+            fill = await last_sell(L["symbol"], L.get("filled_at", 0)) or p.get("exit_premium")
+            L.update(state="closed", exit_fill=fill, exit_by="groww_oco")
+            _close_paper(p, fill, p.get("exit_reason") or "closed at Groww", t)
+            return
+        o = await place(L["symbol"], min(n, L["qty"]), "SELL", f"D{p['id'][:8]}X{L.get('exit_tries', 0) + 1}")
+        L.update(state="exit_sent", exit_oid=o.get("groww_order_id"), exit_sent=t, exit_tries=L.get("exit_tries", 0) + 1)
+        _save(p, live=L)
+        alert(f"🔴 LIVE SELL sent: {L['symbol']} × {min(n, L['qty'])} ({p.get('exit_reason')}).", "info")
+        return
+    if st == "exit_sent":
+        d = await detail(L["exit_oid"])
+        if d.get("order_status") in DONE and d.get("average_fill_price"):
+            fill = float(d["average_fill_price"])
+            L.update(state="closed", exit_fill=fill, exit_by="desk")
+            _close_paper(p, fill, p.get("exit_reason") or "exit", t)
+            alert(f"LIVE trade closed: sold at ₹{fill:.2f} ({p.get('exit_reason')}).", "info")
+        elif d.get("order_status") in DEAD:
+            if L.get("exit_tries", 1) < 3:
+                L["state"] = "protected"   # try again (held() is checked first)
+                L.pop("oco_id", None)
+                alert(f"Groww {d.get('order_status')} the live SELL for {p['contract']} ({d.get('remark') or ''}). Retrying.", "warn")
+            else:
+                L["state"] = "exit_failed"
+                alert(f"⚠ CLOSE {L['symbol']} YOURSELF in the Groww app: the desk's SELL was rejected 3 times "
+                      f"({d.get('remark') or d.get('order_status')}).")
+            _save(p, live=L)
+
+
+def view(desk=None) -> dict:
+    c, sw = creds(), switch()
+    now = time.time()
+    trades = [{"contract": p["contract"], **{k: p["live"].get(k) for k in ("state", "symbol", "qty", "fill", "exit_fill", "why")},
+               "status": p["status"]} for p in (desk.positions if desk else []) if p.get("live")
+              and datetime.fromtimestamp(p.get("opened", 0), IST).date() == datetime.now(IST).date()]
+    return {"configured": configured(), "on": bool(sw.get("on")), "since": sw.get("since"),
+            "ip_registered": c.get("ip"), "ip_now": STATE["ip_now"], "ip_ok": STATE["ip_ok"],
+            "alerts": [a for a in STATE["alerts"] if now - a["t"] < 6 * 3600][-8:],
+            "needs_action": [tr for tr in trades if tr["state"] == "exit_failed"], "trades": trades,
+            "last_error": STATE["last_error"]}

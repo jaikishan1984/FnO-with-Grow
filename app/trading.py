@@ -81,10 +81,10 @@ class Desk:
             if x.get("setup") and x.get("bar_time"):
                 self.seen.add((x["setup"], x["bar_time"]))
         self.signals = sorted(sigs.values(), key=lambda x: -x.get("created", 0))
-        self.positions = sorted(pos.values(), key=lambda p: -p.get("opened", 0))
+        self.positions = sorted((p for p in pos.values() if "entry_premium" in p), key=lambda p: -p.get("opened", 0))
         for p in self.positions:
             p.setdefault("auto", p.get("kind") == "paper")  # paper trades are only auto-taken today
-            if qty and p.get("kind") == "paper" and p.get("qty") != qty:
+            if qty and p.get("kind") == "paper" and p.get("qty") != qty and not (p.get("live") or {}).get("fill"):
                 # user, 2026-12-08: show the whole day at the CURRENT lot size (1 lot = 65) so the ₹ day rule reads right
                 p["lots"], p["qty"] = max(1, qty // max(1, p["qty"] // max(1, p.get("lots", 1)))), qty
                 p["pnl_inr"] = round((p.get("pnl_pts") or 0) * qty, 0)

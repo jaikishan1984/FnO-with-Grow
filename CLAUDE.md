@@ -30,14 +30,21 @@ so the MCP client (`app/mcp_client.py`) and local server (`local_mcp/desk_server
   `config/groww_tools.yaml` (Groww tool mapping, filled after the user authorizes)
 
 ## Safety rules for Claude in this repo
-- Claude never places, approves, modifies or cancels orders, and never calls Groww order tools. Orders only
-  happen when the user clicks Approve, in `paper` or `live_approval` mode.
+- Claude never places, approves, modifies or cancels orders, and never calls Groww order tools or the Trade API.
+  Real orders only come from the user's own desk after the user switched Live ON on its /live page.
 - Don't edit `config/guardrails.yaml` (mode, limits, kill switch) unless the user asks for that exact change.
 - Don't type Groww credentials/OTP/PIN. The user logs in on groww.in.
-- Fully automated live trading is deliberately not implemented. Discuss with the user before adding it.
-  Automation exists only for PAPER (`mode: paper` + `auto_trade: true`): the desk takes/closes simulated trades and
-  writes `data/reports/<date>.md`. Live orders would need the separate Groww Trade API (paid subscription, own API key;
-  the MCP server has no order tool); the user plans to authorize live trading after a few paper days (asked 2026-12-07).
+- LIVE trading (user decision 2026-12-11: Groww Trade API, TOTP, FULLY AUTOMATIC, no ₹ day cap, every user on their own
+  desk): `app/live.py` mirrors each COUNTED paper trade into real orders: BUY MARKET NRML (lot size from Groww's
+  instrument CSV) → paper adopts the fill → OCO at Groww (target/stop, SL_M) → OCO target modified when the in-trade rule
+  raises it → desk exits cancel the OCO and SELL only what `held()` says is still held (never short). Only trades opened
+  < 90 s ago after Live was switched ON; watched/replay trades never. Stop trading, Live OFF, or a public-IP change
+  (watchdog vs the registered IP, api.ipify.org) block NEW live entries; exits always go out. Alerts: red banner +
+  LIVE chip on the desk, Mac notification. Per-desk page /live: user pastes TOTP token + TOTP secret
+  (.secrets/groww_trade.json, 600) + registered IP, Test connection (no order), Switch LIVE ON/OFF (data/live.json).
+  Claude never switches Live on, never enters the keys, and never runs live.py against the real Groww API; tests use a
+  fake server (GROWW_TRADE_BASE / GROWW_INSTRUMENTS_URL / DESK_IP_URL env). Untested against real Groww until the user's
+  first live day: product NRML (OCO needs it for F&O) means a position the desk fails to close stays open overnight.
 - Describe signals relative to the user's rules. No personalised investment advice.
 
 ## Skills

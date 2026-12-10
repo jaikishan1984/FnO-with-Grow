@@ -22,6 +22,10 @@
   .pill.ok { color:var(--up); border-color:#1d4d47; } .pill.bad { color:var(--down); border-color:#5a2726; }
   .pill.practice { color:#fff; background:var(--purple); border-color:var(--purple); font-weight:600; }
   .spacer { flex:1; }
+  .livechip { font-size:12px; font-weight:600; padding:5px 10px; border-radius:999px; background:var(--card,#2c2c2e); color:var(--mute); text-decoration:none; }
+  .livechip.on { background:#ff453a; color:#fff; } .livechip.warn { background:#ff9f0a; color:#000; }
+  .livebanner { margin:10px 16px; padding:12px 14px; border-radius:14px; background:#ff453a; color:#fff; font-weight:600; font-size:14px; }
+  .livebanner a { color:#fff; text-decoration:underline; } .livebanner div + div { margin-top:6px; }
   .who { font-size:13px; color:var(--mute); } .who a { color:var(--accent); text-decoration:none; margin-left:8px; }
   .levels { display:flex; gap:8px; flex-wrap:wrap; margin-top:-6px; }
   .levels:empty { display:none; }
@@ -249,9 +253,11 @@
     <span class="spacer"></span>
     <button id="authBtn" class="primary" style="display:none">Connect Groww</button>
     <button class="danger" id="killBtn" title="Stop all new trades today">■ Stop trading today</button>
+    <a class="livechip" id="livechip" href="/live">Live: off</a>
     <span class="who" id="who"></span>
   </header>
   <!-- user, 2026-12-10: yesterday's high / close / low and today's open, right under the spot price -->
+  <div class="livebanner" id="livebanner" hidden></div>
   <div class="levels" id="levels"></div>
 
   <div id="expiry" class="expiry" style="display:none"><b>EXPIRY DAY</b>
@@ -313,6 +319,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261210i"></script>
+<script src="/static/app.js?v=20261211a"></script>
 </body>
 </html>

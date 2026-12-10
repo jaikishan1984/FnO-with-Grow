@@ -22,6 +22,7 @@ from .glitches import Glitches
 from . import charges as charges_mod
 from . import chain as ch
 from . import archive, gaps, manage, pulse, server_mode
+from . import live as lt  # real Groww orders (app/live.py); `live` here is the Groww data feed
 from . import users as users_mod
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
@@ -458,8 +459,20 @@ async def price_loop() -> None:
         await asyncio.sleep(max(0.2, 2 - (time.time() - t0)))
 
 
+async def live_loop() -> None:
+    """User, 2026-12-11: mirror counted paper trades into real Groww orders (app/live.py), every 2 s."""
+    while True:
+        try:
+            if not dry():
+                await lt.sync(S["desk"], time.time(), effective_guard())
+        except Exception as e:  # noqa: BLE001 — shown on the desk; never stops the loop
+            lt.STATE["last_error"] = f"{type(e).__name__}: {e}"
+        await asyncio.sleep(2)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(_app):
+    live_task = asyncio.create_task(live_loop())
     task = asyncio.create_task(loop())
     price_task = asyncio.create_task(price_loop())
     # on the Mac a local listener catches Groww's localhost redirect; a hosted desk uses paste-back instead
@@ -467,6 +480,7 @@ async def lifespan(_app):
     cb_task = asyncio.create_task(callback_listener() if not (server_mode.ON or BEHIND_GATEWAY) else asyncio.sleep(0))
     yield
     task.cancel()
+    live_task.cancel()
     price_task.cancel()
     cb_task.cancel()
 
@@ -1600,6 +1614,97 @@ def day_levels(t: float) -> dict | None:
             "prev_close": pb[-1]["c"], "today_open": tb[0]["o"] if tb else None}
 
 
+# ── Live trading page (user, 2026-12-11): each user's own Groww Trade API key, TOTP secret, registered IP, ON/OFF ──
+def _live_page(msg: str = "", err: str = "") -> HTMLResponse:
+    from html import escape as e
+    v, c = lt.view(S["desk"]), lt.creds()
+    ip_now = v["ip_now"] or ""
+    on = v["on"]
+    head = (f'<div class="pill {"on" if on else "off"}">{"🔴 LIVE is ON: rule trades place REAL Groww orders" if on else "Live is OFF: paper trading only"}</div>')
+    ipline = (f'<p>Registered IP: <b>{e(c.get("ip") or "not set")}</b> · your internet IP now: <b>{e(ip_now or "checking…")}</b> '
+              + ("✅" if v["ip_ok"] else "⚠ different: Groww will reject orders" if v["ip_ok"] is False else "") + "</p>")
+    alerts = "".join(f'<div class="al {a["level"]}">{datetime.fromtimestamp(a["t"], IST):%H:%M} · {e(a["msg"])}</div>' for a in reversed(v["alerts"]))
+    body = ("<h1>Live trading</h1>" + head
+            + (f'<div class="ok">{e(msg)}</div>' if msg else "") + (f'<div class="err">{e(err)}</div>' if err else "")
+            + "<p>When Live is ON, every trade the desk counts by your rules (entries until 14:30, one at a time) also goes to "
+              "Groww: market BUY, 1 lot, then a target/stop-loss order held at Groww. The desk's own exits (early exit, 15:00 "
+              "square-off) sell it. Watched trades after 14:30 stay paper. Stop trading / Live OFF / a changed IP stop new "
+              "live trades; exits still go out.</p>" + ipline
+            + ('<form method="post" action="/live"><input type="hidden" name="action" value="ip">'
+               f'<button class="alt2">I\'ve registered {e(ip_now)} on Groww: use it</button></form>' if ip_now and ip_now != c.get("ip") and c.get("ip") else "")
+            + "<h2>Groww Trade API</h2><p>From groww.in → Trading APIs → Generate TOTP token: the <b>TOTP token</b> (API key) and "
+              "the <b>TOTP secret</b> (the text under the QR code). Saved only on this computer; never shown again. "
+              "Leave a box empty to keep what's saved.</p>"
+            + '<form method="post" action="/live" autocomplete="off"><input type="hidden" name="action" value="save">'
+            + f'<input type="password" name="api_key" placeholder="{"TOTP token / API key: saved ✓" if c.get("api_key") else "TOTP token / API key"}" autocomplete="off">'
+            + f'<input type="password" name="totp_secret" placeholder="{"TOTP secret: saved ✓" if c.get("totp_secret") else "TOTP secret (text under the QR code)"}" autocomplete="off">'
+            + f'<input name="ip" value="{e(c.get("ip") or ip_now)}" placeholder="IP registered on Groww">'
+            + '<button>Save</button></form>'
+            + ('<form method="post" action="/live"><input type="hidden" name="action" value="test"><button class="alt2">Test connection (no order)</button></form>'
+               if v["configured"] else "")
+            + ('<form method="post" action="/live" onsubmit="return confirm(\'Switch LIVE trading ON? From now on every counted rule trade places REAL orders on your Groww account, automatically, with no ₹ day limit.\')">'
+               '<input type="hidden" name="action" value="on"><button class="red">Switch LIVE ON</button></form>' if v["configured"] and not on else "")
+            + ('<form method="post" action="/live"><input type="hidden" name="action" value="off"><button class="alt2">Switch live OFF (paper only)</button></form>' if on else "")
+            + (f"<h2>Live alerts</h2>{alerts}" if alerts else "")
+            + '<a class="btn alt" href="/">Back to the desk</a>')
+    extra = ("<style>.pill{border-radius:12px;padding:10px 12px;font-weight:600;margin:6px 0 10px}.pill.on{background:#ff453a;color:#fff}"
+             ".pill.off{background:#2c2c2e}h2{font-size:17px;margin:18px 0 4px}.ok{color:#30d158;font-size:14px}"
+             "button.red{background:#ff453a}button.alt2{background:#3a3a3c}.al{font-size:13px;padding:6px 0;border-bottom:1px solid #333}"
+             ".al.error{color:#ff6961}.al.warn{color:#ffb340}</style>")
+    return HTMLResponse(server_mode.PAGE.format(title="Live trading", body=extra + body), 400 if err else 200)
+
+
+@app.get("/live", response_class=HTMLResponse)
+async def live_get():
+    await lt.check_ip(force=True)
+    return _live_page()
+
+
+@app.post("/live", response_class=HTMLResponse)
+async def live_post(request: Request):
+    f = await server_mode.form(request)
+    act = f.get("action")
+    if act == "save":
+        ip = str(f.get("ip", "")).strip()
+        if not ip:
+            return _live_page(err="Enter the IP you registered on Groww.")
+        sec = str(f.get("totp_secret", "")).replace(" ", "").strip().upper()
+        if sec:
+            try:
+                lt.totp(sec)
+            except Exception:  # noqa: BLE001
+                return _live_page(err="That TOTP secret isn't valid (it's the letters-and-digits text shown under the QR code). Nothing saved.")
+        lt.save_creds(str(f.get("api_key", "")), sec, ip)
+        if not lt.configured():
+            return _live_page(err="Saved the IP. Both the TOTP token and the TOTP secret are needed.")
+        await lt.check_ip(force=True)
+        return _live_page(msg="Saved. Click Test connection.")
+    if act == "test":
+        try:
+            await lt.token(force=True)
+            u = await lt.call("GET", "/v1/user/detail")
+            seg = ", ".join(u.get("active_segments") or [])
+            return _live_page(msg=f"Connected to the Groww Trade API ✓ (segments: {seg or 'unknown'})"
+                                  + ("" if "FNO" in (u.get("active_segments") or ["FNO"]) else ". F&O is NOT active on this account."))
+        except Exception as e:  # noqa: BLE001
+            return _live_page(err=f"Groww said: {e}")
+    if act == "on":
+        if not lt.configured():
+            return _live_page(err="Save your Groww Trade API details first.")
+        lt.set_switch(True)
+        return _live_page(msg="LIVE is ON.")
+    if act == "off":
+        lt.set_switch(False)
+        return _live_page(msg="Live is OFF: new trades are paper only.")
+    if act == "ip":
+        ip = await lt.check_ip(force=True)
+        c = lt.creds()
+        lt.save_creds(None, None, ip or c.get("ip", ""))
+        await lt.check_ip(force=True)
+        return _live_page(msg=f"Registered IP set to {ip}.")
+    return _live_page(err="Unknown action.")
+
+
 @app.get("/api/state")
 def api_state():
     guard, rules = effective_guard(), load("rules.yaml")
@@ -1625,6 +1730,7 @@ def api_state():
         "snapshot": S["snapshot"], "last_eval_bar": S["last_eval_bar"],
         "chain_view": cv, "chain_rows": rows,
         "guardrails": guard,
+        "live": lt.view(desk),
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
         "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": (hb := hour_boxes(t, rules, tl)), "day_verdict": day_verdict(t, rules, tl, hb, (fh := first_hour_box(t, rules))), "_rv": _add_reviews(tl, t, hb, fh), "opening": opening_box(t, rules), "first_hour": fh, "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
