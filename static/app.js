@@ -208,7 +208,7 @@ async function refresh() {
   $("clock").textContent = new Date((S.now + IST) * 1000).toISOString().slice(11, 16) + " IST";
   if (S.day) { $("date").textContent = S.day.label; $("expiry").style.display = S.day.expiry_day ? "" : "none"; }
   if (S.dry_run) { $("feed").textContent = "PRACTICE (scripted data)" + (S.auto ? " · AUTO" : ""); $("feed").className = "pill practice"; }
-  else if (S.auth.authorized && !S.status) { $("feed").textContent = "Groww live ✓" + (S.auto ? " · AUTO PAPER" : ""); $("feed").className = "pill ok"; }
+  else if (S.auth.authorized && !S.status) { $("feed").textContent = "Groww connected ✓" + (S.live_on ? " · AUTO LIVE 🔴" : S.auto ? " · AUTO PAPER" : ""); $("feed").className = "pill ok"; }
   else { $("feed").textContent = "Groww not connected"; $("feed").className = "pill bad"; }
   $("authBtn").style.display = S.auth.authorized ? "none" : "";
   const killed = !!(S.guardrails && S.guardrails.kill_switch && !S.dry_run);

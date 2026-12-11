@@ -994,7 +994,11 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
         op["pnl_pts"] = op.get("pnl_pts") or 0.0
         op["pnl_inr"] = op.get("pnl_inr") or 0.0
         sign = "+" if op["pnl_pts"] >= 0 else ""
-        who = "AUTO PAPER TRADE" if op.get("auto") else ("PAPER TRADE" if op["kind"] == "paper" else "IN TRADE")
+        lv = (op.get("live") or {}).get("state")
+        # user, 2026-12-11: with Live ON say LIVE, not PAPER (the paper engine still decides; Groww holds the real trade)
+        who = ("🔴 LIVE TRADE (Groww)" if lv in ("entry_sent", "filled", "protected", "exit_sent") else
+               "LIVE TRADE NOT SENT (paper only)" if lv in ("failed", "skipped") else
+               "AUTO PAPER TRADE" if op.get("auto") else ("PAPER TRADE" if op["kind"] == "paper" else "IN TRADE"))
         return {"tone": "trade", "title": f"{who}: BOUGHT {op['contract']}",
                 "lines": [f"Now ₹{op['ltp']:.2f}  ({sign}{op['pnl_pts']:.2f} pts, {sign}₹{op['pnl_inr']:,.0f}) — bought at ₹{op['entry_premium']:.2f}",
                           f"Book profit at ₹{op['target_premium']:.2f} (+{op['target_pts']:.0f} option pts)  ·  " + (f"Stop loss at ₹{op['sl_premium']:.2f} (−{op['entry_premium'] - op['sl_premium']:.0f} option pts)" if op.get("sl_on") == "premium" else f"Stop loss: NIFTY {op['index_sl']:.0f}"),
@@ -1008,7 +1012,10 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
     if last and t - last["closed"] < 60:  # user, 2026-12-10: flash the result for 1 minute, then it lives in the journal
         good = last["pnl_inr"] > 0
         real = last["kind"] == "live" or (live and not last.get("auto"))  # you hold it in Groww: tell you to sell
-        what = f"SELL {last['qty']} qty of {last['trading_symbol']} in Groww now" if real else f"{'Auto paper: ' if last.get('auto') else ''}SOLD {last['contract']}"
+        llv = (last.get("live") or {}).get("state")
+        what = (f"SELL {last['qty']} qty of {last['trading_symbol']} in Groww now" if real else
+                f"🔴 LIVE: SOLD {last['contract']} on Groww" if llv in ("closed", "protected", "exit_sent") else
+                f"{'Auto paper: ' if last.get('auto') else ''}SOLD {last['contract']}")
         return {"tone": "exit" if real else ("win" if good else "loss"),
                 "title": f"EXIT — {last['exit_reason']}" if real else (f"Profit booked: +₹{last['pnl_inr']:,.0f}" if good else f"Loss booked: ₹{last['pnl_inr']:,.0f}"),
                 "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"],
@@ -1733,7 +1740,7 @@ def api_state():
         "live": lt.view(desk),
         "signals": desk.signals[:30], "positions": desk.positions[:30],
         "realised_today": desk.realised_today(t),
-        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": (hb := hour_boxes(t, rules, tl)), "day_verdict": day_verdict(t, rules, tl, hb, (fh := first_hour_box(t, rules))), "_rv": _add_reviews(tl, t, hb, fh), "opening": opening_box(t, rules), "first_hour": fh, "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard),
+        "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": (hb := hour_boxes(t, rules, tl)), "day_verdict": day_verdict(t, rules, tl, hb, (fh := first_hour_box(t, rules))), "_rv": _add_reviews(tl, t, hb, fh), "opening": opening_box(t, rules), "first_hour": fh, "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard), "live_on": lt.switch().get("on", False) and lt.configured(),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }
