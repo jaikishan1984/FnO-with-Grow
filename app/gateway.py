@@ -327,8 +327,23 @@ QUOTES_MCX = [
 
 # user, 2026-12-11: latest commodity headlines while MCX is the only market open. Display only (reading), never used by the
 # desk's rules or signals. Google News RSS, refreshed every 30 min in the background; nothing about the user is sent.
-EQUITY_TOPICS = [("📈", "Nifty", "Nifty 50 stock market"), ("🏦", "Bank Nifty", "Bank Nifty"), ("📊", "Sensex", "Sensex BSE")]
-NEWS_TOPICS = [("🛢️", "Natural gas", "natural gas prices MCX OR Henry Hub"), ("🥇", "Gold", "gold price India"), ("🥈", "Silver", "silver price India")]
+# user, 2026-12-11: every kind of news that can move a trader's day, not one market: tabs on the home page.
+NEWS_GROUPS = [   # (key, tab title, [(icon, label, Google News query)])
+    ("india", "🇮🇳 Indian markets", [("📈", "Nifty", "Nifty 50 stock market"), ("🏦", "Bank Nifty", "Bank Nifty"),
+                                    ("📊", "Sensex", "Sensex BSE")]),
+    ("commodity", "🛢️ Commodities", [("🛢️", "Natural gas", "natural gas prices MCX OR Henry Hub"), ("🥇", "Gold", "gold price India"),
+                                     ("🥈", "Silver", "silver price India")]),
+    ("crypto", "₿ Crypto", [("₿", "Bitcoin", "Bitcoin price"), ("◆", "Ethereum", "Ethereum price"),
+                           ("⚖️", "Crypto rules", "crypto regulation India OR SEC crypto")]),
+    ("forex", "💱 Forex", [("🇮🇳", "Rupee", "rupee dollar exchange rate"), ("💵", "Dollar", "dollar index forex"),
+                          ("🏦", "RBI & forex", "RBI forex reserves OR RBI rupee")]),
+    ("world", "🏛️ Policy & world", [("🇮🇳", "Finance Minister", '"Union Finance Minister" OR "Finance Ministry" India'),
+                                    ("🇺🇸", "US President", "US President tariffs markets"),
+                                    ("🏛️", "RBI & Fed", "RBI monetary policy OR Federal Reserve rates")]),
+]
+EQUITY_TOPICS = NEWS_GROUPS[0][2]
+NEWS_TOPICS = NEWS_GROUPS[1][2]
+ALL_TOPICS = [t for _, _, ts in NEWS_GROUPS for t in ts]
 NEWS: dict = {"at": 0.0, "items": {}}
 TIP_WORDS = ("buy", "sell", "stock to", "stocks to", "(nyse", "(nasdaq", "(otc", "target price", "should you", "invest in")
 
@@ -340,7 +355,8 @@ async def news_loop():
         out = {}
         try:
             async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "options-desk/1.0"}, follow_redirects=True) as c:
-                for _, label, q in EQUITY_TOPICS + NEWS_TOPICS:
+                seen = set()   # the same story under two topics is shown once
+                for _, label, q in ALL_TOPICS:
                     r = await c.get("https://news.google.com/rss/search", params={"q": f"{q} when:2d", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
                     rows = []
                     for it in ET.fromstring(r.content).iter("item"):
@@ -356,7 +372,9 @@ async def news_loop():
                             continue
                         if title and link.startswith("https://"):
                             rows.append({"title": title, "link": link, "src": src, "ts": ts})
-                    out[label] = sorted(rows, key=lambda x: -x["ts"])[:3]
+                    rows = [x for x in sorted(rows, key=lambda x: -x["ts"]) if x["title"].lower() not in seen][:3]
+                    seen.update(x["title"].lower() for x in rows)
+                    out[label] = rows
             if any(out.values()):
                 NEWS.update(at=time.time(), items=out)
         except Exception:
@@ -370,19 +388,29 @@ def _ago(ts: float) -> str:
 
 
 def _news_html(mode: str) -> str:
-    """User, 2026-12-11: news follows the market: commodity headlines in commodity time (only MCX open), NSE/BSE
-    headlines otherwise (market open, before the open, nights and weekends). Reading only."""
-    mcx = mode == "mcx"
-    topics = NEWS_TOPICS if mcx else EQUITY_TOPICS
-    cols = []
-    for icon, label, _ in topics:
-        rows = NEWS["items"].get(label) or []
-        li = "".join(f'''<a class="nw" href="{escape(x["link"])}" target="_blank" rel="noopener noreferrer">{escape(x["title"])}
-          <span>{escape(x["src"])}{" · " + _ago(x["ts"]) if x["ts"] else ""}</span></a>''' for x in rows) or '<div class="nw none">No fresh headlines right now.</div>'
-        cols.append(f'<div class="ncol"><div class="nh">{icon} {label}</div>{li}</div>')
-    head = ("🗞️ Commodity news", "natural gas, gold and silver") if mcx else ("🗞️ Market news", "Nifty, Bank Nifty and Sensex")
-    return f'''<h2>{head[0]}</h2><p class="sub">Latest headlines on {head[1]}, for reading only: the desk never trades on
-news. From Google News, refreshed every 30 minutes.</p><div class="news">{"".join(cols)}</div>'''
+    """User, 2026-12-11: all the news that can move a trader: Top stories (newest of everything) first, then a tab per
+    kind: Indian markets, commodities, crypto, forex, policy & world (Finance Minister, US President, RBI/Fed).
+    The tab for the market that's live comes right after Top stories. Reading only."""
+    def item(x, tag=""):
+        t = f'<b class="tg">{escape(tag)}</b> ' if tag else ""
+        return (f'''<a class="nw" href="{escape(x["link"])}" target="_blank" rel="noopener noreferrer">{t}{escape(x["title"])}
+          <span>{escape(x["src"])}{" · " + _ago(x["ts"]) if x["ts"] else ""}</span></a>''')
+    none = '<div class="nw none">No fresh headlines right now.</div>'
+    icon = {lab: ic for ic, lab, _ in ALL_TOPICS}
+    top = sorted(((x, lab) for lab, rows in NEWS["items"].items() for x in rows[:2]), key=lambda z: -z[0]["ts"])[:9]
+    panels = [("top", "⚡ Top stories", f'<div class="ncol wide">{"".join(item(x, icon.get(l, "") + " " + l) for x, l in top) or none}</div>')]
+    groups = sorted(NEWS_GROUPS, key=lambda g: g[0] != ("commodity" if mode == "mcx" else "india"))
+    for key, title, topics in groups:
+        cols = "".join(f'<div class="ncol"><div class="nh">{ic} {lab}</div>{"".join(item(x) for x in NEWS["items"].get(lab) or []) or none}</div>'
+                       for ic, lab, _ in topics)
+        panels.append((key, title, f'<div class="news">{cols}</div>'))
+    tabs = "".join(f'<button type="button" class="nt{" on" if i == 0 else ""}" data-p="{k}">{t}</button>' for i, (k, t, _) in enumerate(panels))
+    body = "".join(f'<div class="np" data-p="{k}"{"" if i == 0 else " hidden"}>{h}</div>' for i, (k, _, h) in enumerate(panels))
+    return f'''<h2>🗞️ News that moves markets</h2><p class="sub">Indian markets, commodities, crypto, forex, the Finance Minister,
+the US President, RBI and the Fed. For reading only: the desk never trades on news. From Google News, refreshed every 30 minutes.</p>
+<div class="ntabs">{tabs}</div>{body}
+<script>document.querySelectorAll('.nt').forEach(b=>b.onclick=()=>{{document.querySelectorAll('.nt').forEach(x=>x.classList.toggle('on',x===b));
+document.querySelectorAll('.np').forEach(p=>p.hidden=p.dataset.p!==b.dataset.p);}});</script>'''
 
 
 def _phase(items: list[dict], n) -> dict:
@@ -625,6 +653,10 @@ transform:translateX(-100%);animation:shine 4.5s ease-in-out infinite}}
 .nh{{font-weight:700;font-size:16px;margin-bottom:6px}} .nw{{display:block;color:#f5f5f7;text-decoration:none;font-size:14px;line-height:1.35;
 padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span{{display:block;color:#8e8e93;font-size:12px;margin-top:2px}}
 .nw.none{{color:#8e8e93}}
+.ntabs{{display:flex;gap:6px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}} .ntabs::-webkit-scrollbar{{display:none}}
+.nt{{flex:0 0 auto;border:1px solid #2c2c2e;background:#1c1c1e;color:#d1d1d6;border-radius:999px;padding:8px 14px;font:600 13px/1 inherit;cursor:pointer}}
+.nt.on{{background:#f5f5f7;color:#000;border-color:#f5f5f7}} .np[hidden]{{display:none}}
+.ncol.wide{{columns:3 280px;column-gap:18px}} .ncol.wide .nw{{break-inside:avoid}} .tg{{color:#ffd60a;font-weight:700;font-size:12px;margin-right:2px}}
 @media(max-width:720px){{.news{{grid-template-columns:1fr}}}}
 @media(max-width:720px){{.hero{{padding:30px 20px 24px}}.slide{{grid-template-columns:1fr;gap:16px;padding:18px 18px 40px}}.art{{height:130px}}.risk{{grid-template-columns:1fr}}}}
 </style></head><body><div class="wrap">

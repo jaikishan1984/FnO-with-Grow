@@ -203,8 +203,8 @@ opens until it closes (`inst.session` can_trade / phase open|preopen|closed, PRE
 chip (a LIVE switch is still shown), and /api/kill refuses START off hours (409); STOP is always accepted (safety).
 Home page by phase (`_phase` in gateway.py): closed (night/early morning: QUOTES_REST, weekend: QUOTES_WEEKEND "have a great
 weekend"), mcx (only Natural Gas open: QUOTES_MCX + "Commodity time" + commodity news), preopen ("Get ready" + countdown), open.
-News follows the market: Market news (Nifty / Bank Nifty / Sensex headlines) except in commodity time
-(Commodity news). Status card lists each exchange's next open and when Start trading unlocks, with a live countdown. Commodity news = Google
+News (user, 2026-12-11, all kinds): `NEWS_GROUPS` tabs: Top stories (newest of all), Indian markets,
+Commodities, Crypto, Forex, Policy & world (Finance Minister, US President, RBI/Fed); the live market's tab comes second. Status card lists each exchange's next open and when Start trading unlocks, with a live countdown. Commodity news = Google
 News RSS headlines for natural gas / gold / silver (user asked, 2026-12-11), refreshed every 30 min by the gateway
 (`news_loop`), stock-tip headlines filtered, READING ONLY: never used by rules or signals (Groww stays the only market data).
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
