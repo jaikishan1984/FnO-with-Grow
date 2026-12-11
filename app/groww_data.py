@@ -74,6 +74,8 @@ def parse_candles(raw) -> list[dict]:
 
 def parse_oi(raw) -> dict:
     r = _unwrap(raw)
+    if isinstance(r, dict) and r.get("error") and "charts" not in r:  # e.g. before 9:15: "data isn't available yet"
+        raise ValueError(f"Groww: {r['error']}")
     chart = r["charts"][0]["chart"]
     strikes = [int(float(k)) for k in chart["xAxis"]["categories"]]
     series = {s["name"]: [p["y"] if isinstance(p, dict) else p for p in s["data"]] for s in chart["series"]}
