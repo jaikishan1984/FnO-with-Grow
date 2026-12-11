@@ -179,6 +179,11 @@ Segment check (user, 2026-12-11): `live.account_check` reads Groww /v1/user/deta
 nse_enabled, bse_enabled; read-only) on Test connection, on Switch LIVE ON (refused if missing) and every 30 min while Live
 is ON; saved in <desk data>/groww_account.json. Desk needs SEG on EXCH (NIFTY/BANKNIFTY FNO+NSE, SENSEX FNO+BSE, NATURALGAS
 COMMODITY). Missing → live entries skipped (paper), Live page red box, banner/tab "segment off" warning.
+Balance check (user, 2026-12-11): `live.account_check` also reads Groww GET /v1/margins/detail/user (read-only): F&O desks
+fno_margin_details.option_buy_balance_available, NATURALGAS a commodity option-buy field if present else clear_cash (Groww
+docs list none). Live checklist step 4 (8 steps now): Live ON refused and new live entries skipped (paper) below
+`live.MIN_BALANCE` ₹10,000; suggestion per desk `live.SUGGEST` (NIFTY 15–20k, BANKNIFTY 20k+, SENSEX 10–20k, NATURALGAS
+20–30k). Refreshed on Test, Live ON and every 30 min while Live is ON; tabs show "low balance" while Live is on.
 Trading controls (user, 2026-12-11): header = [■ Stop trading / ▶ Start trading] first; ONLY while started: [📝 Paper | ⚡ Live]
 (one at a time). Stop trading = HARD stop per desk: new signals skipped (no paper, no watched, no live), Live switched OFF
 (/api/kill); open trades still managed to their exit. Start trading resumes in Paper. Paper = POST /api/mode {mode:paper}
