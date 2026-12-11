@@ -24,6 +24,7 @@ so the MCP client (`app/mcp_client.py`) and local server (`local_mcp/desk_server
   exact contract id) as if the desk ran all day; trades before `data/live_since.json` are flagged MISSED. Groww has no
   OI/PCR/IV history, so chain rules use the latest snapshot (stated in the UI).
 - `app/charges.py` + `config/charges.yaml`: per-trade charge split (brokerage, STT, NSE, SEBI, IPFT, stamp, GST), estimates
+- `app/instrument.py` + `config/instruments.yaml`: which instrument a desk trades (NIFTY, BANKNIFTY, SENSEX, NATURALGAS)
 - `app/main.py`: API + background loop (1s dry run, 10s market open, 30s otherwise); /api/dryrun/*
 - `static/`: dashboard (TradingView Lightweight Charts v4 from unpkg)
 - `config/rules.yaml` (rules, editable via the nifty-rules skill), `config/guardrails.yaml` (user-owned),
@@ -143,6 +144,25 @@ own Groww login, paper trades, journal, history and Stop-trading switch (data/ki
 First admin = original data/ + .secrets/ (`home: root`); others data/users/<name>/ + .secrets/users/<name>/ (`app/paths.py`,
 env DESK_DATA / DESK_SECRETS). Desks only accept requests with the gateway's DESK_GATEWAY_TOKEN header. Admin = Users page.
 Groww Mac callback listener (52155) lives in the gateway. Live orders per user are NOT built (paper only).
+RULES v8 (user, 2026-12-11, after a trend day the desk sat out): ROOM RULE REMOVED from P1/P3 (room still computed and
+shown). Day range = 9:15–9:35 (`orb_minutes: 20`): high = resistance, low = support, shown in the levels row. New setups:
+sr_bounce_ce (low within 10 pts of support, close back above, green body ≥ 10, close in top 30%), sr_breakdown_pe (opens
+above support, closes below, red ≥ 15, bottom 30%), sr_reject_pe / sr_breakout_ce mirrored at resistance; vwap_trend_ce/pe
+(futures vs VWAP, EMA 9>15>20, Supertrend 5m+15m, EMA-9 pullback reclaim). New operands sup_dist, res_dist, close_pos.
+Exits unchanged (±20 option pts). 60-day replay: 357 trades, 57%, ≈ ₹37k after charges, max drawdown −₹10.4k; S/R alone
+52%. Old rules: data/research/rules.before-2026-12-11.yaml.
+Instruments (user, 2026-12-11: "same system for Bank Nifty, Sensex and Natural Gas, same rules"): `config/instruments.yaml` +
+`app/instrument.py`. The gateway runs ONE DESK PER USER PER INSTRUMENT (env DESK_INSTRUMENT; NIFTY = the original desk,
+port/data unchanged; others on port + 10·n, data in <desk data>/inst/<KEY>, Groww data token, Trade API key and IP shared,
+Live switch / kill switch / journal / history per instrument). Same rules.yaml, every NIFTY-point value × `scale`
+(avg 9:15–15:30 range vs NIFTY on 42 Groww sessions: BANKNIFTY 2.85, SENSEX 3.25, NATURALGAS 0.025); only NIFTY was tested.
+Contract ids for non-NIFTY come from Groww's instrument.csv (shared cache data/instruments); MCX ids need an MCX_ prefix
+and get_ltp answers with the exchange token. NATURALGAS (MCX): no OI analysis/greeks on Groww → chain from get_ltp, IV by
+Black-Scholes on the near-month future, R4–R6 skipped (`oi_rules: false`); same 9:15–15:30 hours as the rules (MCX
+evening session not watched). Pages carry ?i=<KEY> (static/inst.js patches fetch/links/forms; gateway routes by ?i=, then
+Referer, then NIFTY); desks rewrite "NIFTY" in served text to their name and add ?i= to links. Tabs on every page from
+gateway /api/overview (desk /api/brief). Dry run: NIFTY tab only. New instrument desks start with Live OFF; live orders
+use their exchange/segment (BSE FNO, MCX COMMODITY) and are untested on Groww.
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).

@@ -350,7 +350,10 @@ function renderLevels() {
     return `<div class="lv"><small>${name}</small><b>${v == null ? "—" : fmt(v)}</b>${rel}</div>`;
   };
   setHTML("levels", lv(`Yesterday high · ${esc(L.prev_day)}`, L.prev_high) + lv("Yesterday close", L.prev_close)
-    + lv("Yesterday low", L.prev_low) + lv("Today open", L.today_open, true));
+    + lv("Yesterday low", L.prev_low) + lv("Today open", L.today_open, true)
+    // user, 2026-12-11: day range 9:15–9:35 = resistance (high) / support (low) for the S/R price-action setups
+    + (L.range_high != null ? lv(`Resistance · ${esc(L.range_label)} high${L.range_done ? "" : " (forming)"}`, L.range_high, true)
+       + lv(`Support · ${esc(L.range_label)} low${L.range_done ? "" : " (forming)"}`, L.range_low, true) : ""));
 }
 
 

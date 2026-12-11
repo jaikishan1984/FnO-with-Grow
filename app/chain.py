@@ -25,11 +25,14 @@ def summary(chain: dict) -> dict:
     ivs = [x for x in (atm_row["CE"].get("iv"), atm_row["PE"].get("iv")) if x]
     return {"spot": spot, "pcr": round(pcr, 3) if pcr else None, "expiry": chain.get("expiry"),
             "call_oi": ce_oi, "put_oi": pe_oi, "support": support, "resistance": resistance,
-            "atm": atm, "atm_iv": round(sum(ivs) / len(ivs), 2) if ivs else None}
+            "atm": atm, "atm_iv": round(sum(ivs) / len(ivs), 2) if ivs else None, "no_oi": bool(chain.get("no_oi"))}
 
 
 def checks(side: str, s: dict, cfg: dict) -> list[dict]:
     """R4/R5/R6 gate for a CE or PE setup. Each item: {rule, pass, detail}."""
+    if s.get("no_oi"):  # MCX (Natural Gas): Groww has no OI data, so the OI rules can't be checked (config/instruments.yaml)
+        return [{"rule": "R4–R6 OI", "pass": True, "na": True,
+                 "detail": "not available: Groww has no OI/PCR data for this instrument, OI rules skipped"}]
     out = []
     p = cfg.get("pcr", {})
     pcr = s["pcr"]

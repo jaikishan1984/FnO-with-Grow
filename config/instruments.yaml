@@ -1,0 +1,73 @@
+# Instruments the desk trades (user, 2026-12-11: "same system for Bank Nifty, Sensex and Natural Gas, same rules").
+# One desk process per instrument (app/gateway.py); env DESK_INSTRUMENT picks the entry here (app/instrument.py).
+#
+# scale: the SAME rules (config/rules.yaml) are written in NIFTY points (+20 / −20 option pts, room 100, strong candle 30,
+#        ≤ 200 ITM …). Every point value is multiplied by `scale` for the instrument = its average 9:15–15:30 range ÷ NIFTY's,
+#        measured on Groww 5-min candles, 42 sessions to 2026-12-11 (NIFTY 304, BANKNIFTY 865, SENSEX 991, NATURALGAS 7.6).
+#        Ratios (RSI, ATR multiples, % of range) are not scaled. Only NIFTY was tested (60 days); the others are untested.
+# oi_rules: false = Groww has no OI analysis for it (MCX): R4 PCR / R5 OI side / R6 OI walls can't be checked and are skipped.
+# max_premium_per_unit_inr: replaces guardrails' ₹250 cap (a NIFTY number); ≤ max_itm_points deep already limits it.
+# strikes_each_side: chain width (ATM ± n strikes); NIFTY's is in groww_tools.yaml (4).
+# pace: 1 = NIFTY's refresh speed (prices 2 s, candles 10 s, chain 20 s); 2 = half as many Groww calls.
+# Market hours and the rules' times (9:15 open, last entry 14:30, square-off 15:00) are the same for every instrument.
+
+NIFTY:
+  name: NIFTY
+  short: NIFTY
+  scale: 1.0
+  strike_step: 50
+  exchange: NSE
+  segment: FNO
+  candles: {company_name: "Nifty 50", segment: INDEX}
+  futures: {company_name: "Nifty futures", segment: FNO}
+  oi_symbol: NIFTY
+  spot: {segment: CASH, query_type: index, query: NIFTY, symbol: NIFTY}
+  oi_rules: true
+  pace: 1
+
+BANKNIFTY:
+  name: BANK NIFTY
+  short: BANKNIFTY
+  scale: 2.85
+  strike_step: 100
+  exchange: NSE
+  segment: FNO
+  candles: {company_name: "Bank Nifty", segment: INDEX}
+  futures: {company_name: "Bank Nifty Futures", segment: FNO}
+  oi_symbol: BANKNIFTY
+  max_premium_per_unit_inr: 1800   # monthly expiry: ATM ≈ ₹1,100 with 2–3 weeks left
+  strikes_each_side: 7             # chain reaches 570 pts ITM (= NIFTY's 200 × 2.85)
+  spot: {segment: CASH, query_type: index, query: BANKNIFTY, symbol: BANKNIFTY}
+  oi_rules: true
+  pace: 2
+
+SENSEX:
+  name: SENSEX
+  short: SENSEX
+  scale: 3.25
+  strike_step: 100
+  exchange: BSE
+  segment: FNO
+  candles: {company_name: "Sensex", segment: INDEX}
+  futures: {company_name: "Sensex futures", segment: FNO}
+  oi_symbol: SENSEX
+  max_premium_per_unit_inr: 1200
+  strikes_each_side: 7             # 650 pts ITM (200 × 3.25)
+  spot: {segment: CASH, query_type: index, query: SENSEX, key_has: "Sensex"}
+  oi_rules: true
+  pace: 2
+
+NATURALGAS:
+  name: NATURAL GAS
+  short: NATURALGAS
+  scale: 0.025
+  strike_step: 5
+  exchange: MCX
+  segment: COMMODITY
+  candles: {company_name: "Naturalgas", segment: COMMODITY}     # near-month futures = the options' underlying
+  futures: {company_name: "Naturalgas", segment: COMMODITY}
+  oi_symbol: null            # Groww's OI analysis has no MCX data
+  max_premium_per_unit_inr: 60
+  spot: {segment: COMMODITY, query_type: fno, near_future: true}
+  oi_rules: false
+  pace: 2

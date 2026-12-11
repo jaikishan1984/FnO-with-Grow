@@ -36,6 +36,7 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
+from . import instrument as inst
 from .indicators import IST
 from .paths import DATA, SECRETS
 from .trading import journal
@@ -46,9 +47,10 @@ IP_URL = os.environ.get("DESK_IP_URL", "https://api.ipify.org")
 CRED = SECRETS / "groww_trade.json"
 TOKEN = SECRETS / "groww_trade_token.json"
 SWITCH = DATA / "live.json"
-INSTR_DIR = DATA / "instruments"
+INSTR_DIR = inst.CSV_DIR   # shared by every desk (app/instrument.py)
 DONE = ("EXECUTED", "COMPLETED")
 DEAD = ("REJECTED", "FAILED", "CANCELLED")
+SEG, EXCH = inst.I["segment"], inst.I["exchange"]   # NIFTY/BANKNIFTY: FNO NSE · SENSEX: FNO BSE · NATURALGAS: COMMODITY MCX
 ENTRY_WINDOW = 90   # a paper trade older than this is never sent (restart, sleep, adopted trades)
 
 STATE: dict = {"alerts": [], "ip_now": None, "ip_checked": 0, "ip_ok": None, "last_error": None, "checked": {}}
@@ -112,7 +114,7 @@ def alert(msg: str, level: str = "error") -> None:
     if level in ("error", "warn") and sys.platform == "darwin" and not os.environ.get("DESK_HOSTED") and not os.environ.get("DESK_PASSWORD"):
         try:  # Mac: a notification with sound, so it's seen even when the desk isn't on screen
             safe = msg.replace('"', "'")[:200]
-            subprocess.Popen(["osascript", "-e", f'display notification "{safe}" with title "Nifty desk: LIVE" sound name "Sosumi"'],
+            subprocess.Popen(["osascript", "-e", f'display notification "{safe}" with title "{inst.NAME} desk: LIVE" sound name "Sosumi"'],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass
@@ -203,22 +205,22 @@ async def call(method: str, path: str, *, params: dict | None = None, body: dict
 
 async def place(symbol: str, qty: int, side: str, ref: str) -> dict:
     return await call("POST", "/v1/order/create", body={
-        "trading_symbol": symbol, "quantity": int(qty), "validity": "DAY", "exchange": "NSE", "segment": "FNO",
+        "trading_symbol": symbol, "quantity": int(qty), "validity": "DAY", "exchange": EXCH, "segment": SEG,
         "product": "NRML", "order_type": "MARKET", "transaction_type": side, "order_reference_id": ref})
 
 
 async def detail(oid: str) -> dict:
-    return await call("GET", f"/v1/order/detail/{oid}", params={"segment": "FNO"})
+    return await call("GET", f"/v1/order/detail/{oid}", params={"segment": SEG})
 
 
 async def held(symbol: str) -> int:
     """Lots still held at Groww for this contract (net quantity of today's position)."""
-    d = await call("GET", "/v1/positions/trading-symbol", params={"trading_symbol": symbol, "segment": "FNO"})
+    d = await call("GET", "/v1/positions/trading-symbol", params={"trading_symbol": symbol, "segment": SEG})
     return int(sum(float(p.get("quantity") or 0) for p in d.get("positions", []) if p.get("trading_symbol", symbol) == symbol))
 
 
 async def last_sell(symbol: str, after: float) -> float | None:
-    d = await call("GET", "/v1/order/list", params={"segment": "FNO", "page": 0, "page_size": 100})
+    d = await call("GET", "/v1/order/list", params={"segment": SEG, "page": 0, "page_size": 100})
     best = None
     for o in d.get("order_list", []):
         if o.get("trading_symbol") == symbol and o.get("transaction_type") == "SELL" and o.get("order_status") in DONE \
@@ -233,20 +235,20 @@ def _tick(x: float) -> str:
 
 async def oco_create(symbol: str, qty: int, target: float, stop: float, ref: str) -> dict:
     return await call("POST", "/v1/order-advance/create", body={
-        "reference_id": ref, "smart_order_type": "OCO", "segment": "FNO", "trading_symbol": symbol, "quantity": int(qty),
+        "reference_id": ref, "smart_order_type": "OCO", "segment": SEG, "trading_symbol": symbol, "quantity": int(qty),
         "net_position_quantity": int(qty), "transaction_type": "SELL",
         "target": {"trigger_price": _tick(target), "order_type": "MARKET"},
         "stop_loss": {"trigger_price": _tick(stop), "order_type": "SL_M", "price": None},
-        "product_type": "NRML", "exchange": "NSE", "duration": "DAY"})
+        "product_type": "NRML", "exchange": EXCH, "duration": "DAY"})
 
 
 async def oco_modify_target(oco_id: str, target: float) -> dict:
     return await call("PUT", f"/v1/order-advance/modify/{oco_id}",
-                      body={"smart_order_type": "OCO", "segment": "FNO", "target": {"trigger_price": _tick(target)}})
+                      body={"smart_order_type": "OCO", "segment": SEG, "target": {"trigger_price": _tick(target)}})
 
 
 async def oco_cancel(oco_id: str) -> dict:
-    return await call("POST", f"/v1/order-advance/cancel/FNO/OCO/{oco_id}")
+    return await call("POST", f"/v1/order-advance/cancel/{SEG}/OCO/{oco_id}")
 
 
 # ── instruments: the exact Groww trading symbol and lot size ─────────────────────────────────────────────────────
@@ -262,12 +264,15 @@ async def instruments() -> list[dict]:
     if not f.exists():
         r = await _client_().get(INSTRUMENTS_URL, timeout=60)
         r.raise_for_status()
-        f.write_text(r.text)
+        tmp = f.with_suffix(".part")
+        tmp.write_text(r.text)
+        tmp.replace(f)
         for old in INSTR_DIR.glob("*.csv"):
             if old != f:
                 old.unlink(missing_ok=True)
     rows = [x for x in csv.DictReader(io.StringIO(f.read_text()))
-            if x.get("segment") == "FNO" and x.get("underlying_symbol") == "NIFTY" and x.get("instrument_type") in ("CE", "PE")]
+            if x.get("segment") == SEG and x.get("exchange") == EXCH and x.get("underlying_symbol") == inst.SHORT
+            and x.get("instrument_type") in ("CE", "PE")]
     _instr.update(day=day, rows=rows)
     return rows
 

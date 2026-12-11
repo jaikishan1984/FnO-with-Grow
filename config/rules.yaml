@@ -9,7 +9,7 @@
 # Ops:      gt | lt | gte | lte | cross_above | cross_below | rising | falling  (rising/falling need no b)
 # Every condition names its timeframe (5m or 15m). Evaluated on CLOSED candles only.
 # ─────────────────────────────────────────────────────────────────────────────
-name: tested-p1-p3-v6   # 2026-12-09: strong-candle P1 + P3, ATM/ITM fastest strike, ±20 option pts
+name: v8-no-room-sr-vwap   # 2026-12-11 (user): room rule removed; + 9:15–9:35 support/resistance price action; + VWAP trend pullback
 underlying: NIFTY
 entry_timeframe: 5m          # R13: trade is placed on the 5-min; 15-min gives context
 
@@ -51,7 +51,7 @@ opening:                     # R3: 1st candle 09:15–09:30, 2nd 09:30–09:40
   min_body_points: 10        # either body under 10 pts = no pressure = no trade (R2/R3)
   # opposite colours → wait for a 5-min CLOSE above 1st-candle high (CALL) / below its low (PUT)
 
-orb_minutes: 15
+orb_minutes: 20               # user, 2026-12-11: day range = 9:15–9:35 (high = resistance, low = support)
 supertrend: {period: 10, multiplier: 3}
 
 # ─── SETUPS ─────────────────────────────────────────────────────────────────────────────────────
@@ -77,8 +77,7 @@ setups:
     side: CE
     until: "14:30"
     all:
-      - {tf: 5m, op: gte, a: room_up, b: 100}        # golden rule: NIFTY can still run ≥100 pts today
-      - {tf: 5m, op: gte, a: rsi_14,  b: 62.98}      # strong up momentum …
+      - {tf: 5m, op: gte, a: rsi_14,  b: 62.98}      # (room rule removed 2026-12-11, user)      # strong up momentum …
       - {tf: 5m, op: lte, a: rsi_chg, b: -1.45}      # … that is cooling (RSI down ≥1.45 over 2 candles)
       - {tf: 5m, op: lte, a: macd_atr, b: 0.21}      # MACD histogram not stretched (≤ 0.21 ATR)
       - {tf: 5m, op: gte, a: body,    b: 30}         # user, 2026-12-09: a STRONG green candle (close − open ≥ 30 pts)
@@ -87,7 +86,6 @@ setups:
     side: PE
     until: "14:30"
     all:
-      - {tf: 5m, op: gte, a: room_down, b: 100}
       - {tf: 5m, op: lte, a: rsi_14,  b: 37.02}
       - {tf: 5m, op: gte, a: rsi_chg, b: 1.45}
       - {tf: 5m, op: gte, a: macd_atr, b: -0.21}
@@ -99,8 +97,6 @@ setups:
     side: CE
     until: "14:30"
     all:
-      - {tf: 5m, op: gte, a: room_up, b: 100}
-      - {tf: 5m, op: lte, a: room_up, b: 209.6}
       - {tf: 5m, op: gt,  a: supertrend_dir, b: 0}
       - {tf: 5m, op: gt,  a: pullback, b: 0}
       - {tf: 5m, op: lte, a: range_atr, b: 0.79}
@@ -109,14 +105,66 @@ setups:
     side: PE
     until: "14:30"
     all:
-      - {tf: 5m, op: gte, a: room_down, b: 100}
-      - {tf: 5m, op: lte, a: room_down, b: 209.6}
       - {tf: 5m, op: lt,  a: supertrend_dir, b: 0}
       - {tf: 5m, op: lt,  a: pullback, b: 0}
       - {tf: 5m, op: lte, a: range_atr, b: 0.79}
 
   # ── previous setups (A/B/C, 2026-12-08), switched off ────────────────────────────────────────────────────────────
   # A — TREND PULLBACK: a clean trend, price dips to the 9 EMA, and the next candle resumes the trend.
+  # ── user, 2026-12-11: price action at the day range (9:15–9:35 high = resistance, low = support) ──
+  - id: sr_bounce_ce            # NIFTY comes back to support and a good GREEN candle holds it → CALL (toward resistance)
+    side: CE
+    until: "14:30"
+    all:
+      - {tf: 5m, op: lte, a: sup_dist, b: 10}        # candle's low within 10 pts of the 9:15–9:35 low (or poked below)
+      - {tf: 5m, op: gt,  a: close, b: orb_low}      # …but closed back above support
+      - {tf: 5m, op: gte, a: body, b: 10}            # green candle, body ≥ 10 pts
+      - {tf: 5m, op: gte, a: close_pos, b: 0.7}      # closed in the top 30% of its range (buyers won the candle)
+  - id: sr_breakdown_pe         # support breaks with a good RED candle → PUT
+    side: PE
+    until: "14:30"
+    all:
+      - {tf: 5m, op: gte, a: open, b: orb_low}       # candle opened at/above support…
+      - {tf: 5m, op: lt,  a: close, b: orb_low}      # …and closed below it
+      - {tf: 5m, op: lte, a: body, b: -15}           # red candle, body ≥ 15 pts
+      - {tf: 5m, op: lte, a: close_pos, b: 0.3}      # closed in the bottom 30% of its range
+  - id: sr_reject_pe            # NIFTY reaches resistance and a good RED candle rejects it → PUT (toward support)
+    side: PE
+    until: "14:30"
+    all:
+      - {tf: 5m, op: lte, a: res_dist, b: 10}        # candle's high within 10 pts of the 9:15–9:35 high (or poked above)
+      - {tf: 5m, op: lt,  a: close, b: orb_high}     # …but closed back below resistance
+      - {tf: 5m, op: lte, a: body, b: -10}
+      - {tf: 5m, op: lte, a: close_pos, b: 0.3}
+  - id: sr_breakout_ce          # resistance breaks with a good GREEN candle → CALL
+    side: CE
+    until: "14:30"
+    all:
+      - {tf: 5m, op: lte, a: open, b: orb_high}
+      - {tf: 5m, op: gt,  a: close, b: orb_high}
+      - {tf: 5m, op: gte, a: body, b: 15}
+      - {tf: 5m, op: gte, a: close_pos, b: 0.7}
+  # ── user, 2026-12-11: VWAP trend pullback (classical trend-day entry, no room rule) ──
+  - id: vwap_trend_ce
+    side: CE
+    until: "14:30"
+    all:
+      - {tf: fut5m, op: gt, a: close, b: vwap}       # futures above VWAP: buyers in control today
+      - {tf: 5m,  op: gt, a: ema_9,  b: ema_15}      # EMAs stacked up
+      - {tf: 5m,  op: gt, a: ema_15, b: ema_20}
+      - {tf: 5m,  op: gt, a: supertrend_dir, b: 0}   # Supertrend up on 5 min and 15 min
+      - {tf: 15m, op: gt, a: supertrend_dir, b: 0}
+      - {tf: 5m,  op: gt, a: pullback, b: 0}         # dipped to EMA 9, then a green candle above the previous high
+  - id: vwap_trend_pe
+    side: PE
+    until: "14:30"
+    all:
+      - {tf: fut5m, op: lt, a: close, b: vwap}
+      - {tf: 5m,  op: lt, a: ema_9,  b: ema_15}
+      - {tf: 5m,  op: lt, a: ema_15, b: ema_20}
+      - {tf: 5m,  op: lt, a: supertrend_dir, b: 0}
+      - {tf: 15m, op: lt, a: supertrend_dir, b: 0}
+      - {tf: 5m,  op: lt, a: pullback, b: 0}
   - id: trend_pullback_ce
     enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 71%)
     side: CE

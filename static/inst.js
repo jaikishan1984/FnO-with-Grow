@@ -1,0 +1,77 @@
+// User, 2026-12-11: NIFTY, BANK NIFTY, SENSEX and NATURAL GAS, each on its own desk with the same rules.
+// 1) Keeps this page on its instrument: every same-site fetch, link and form carries ?i=<KEY> (the gateway routes by it).
+// 2) Draws the instrument tabs on top of every page: price, change, open trade, today's P&L, LIVE, for all four at once.
+(function () {
+  const q = new URLSearchParams(location.search);
+  const I = (q.get("i") || "NIFTY").toUpperCase();
+  window.DESK_I = I;
+  const add = (u) => {
+    if (typeof u !== "string" || !u.startsWith("/") || u.startsWith("//") || /[?&]i=/.test(u)) return u;
+    return u + (u.includes("?") ? "&" : "?") + "i=" + encodeURIComponent(I);
+  };
+  window.withI = add;
+  const f0 = window.fetch.bind(window);
+  window.fetch = (u, o) => f0(add(u), o);
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (a && !a.dataset.inst) a.setAttribute("href", add(a.getAttribute("href")));
+  }, true);
+  document.addEventListener("submit", (e) => {
+    const f = e.target, act = f.getAttribute && f.getAttribute("action");
+    if (act) f.setAttribute("action", add(act));
+  }, true);
+
+  const css = `
+  .itabs{position:sticky;top:0;z-index:50;display:flex;gap:8px;padding:8px 12px;overflow-x:auto;background:rgba(0,0,0,.86);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(84,84,88,.45);scrollbar-width:none}
+  .itabs::-webkit-scrollbar{display:none}
+  .itab{flex:1 0 170px;max-width:300px;display:block;text-decoration:none;color:#f5f5f7;background:#1c1c1e;border-radius:14px;
+    padding:7px 12px;border:1.5px solid transparent;font:13px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  .itab:hover{background:#2c2c2e}
+  .itab.on{border-color:#0a84ff;background:#13243a}
+  .itab .r1{display:flex;align-items:baseline;gap:8px}
+  .itab .nm{font-weight:700;letter-spacing:.01em}
+  .itab .px{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+  .itab .ch{font-size:12px;font-variant-numeric:tabular-nums}
+  .itab .r2{display:flex;gap:6px;align-items:center;color:#98989f;font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden}
+  .itab .up{color:#30d158}.itab .dn{color:#ff453a}
+  .itab .lv{background:#ff453a;color:#fff;border-radius:6px;padding:0 5px;font-weight:700;font-size:11px}
+  .itab .tr{background:#0a84ff;color:#fff;border-radius:6px;padding:0 5px;font-weight:600;font-size:11px}
+  .itab .sg{background:#ff9f0a;color:#000;border-radius:6px;padding:0 5px;font-weight:600;font-size:11px}
+  .itab .pl{margin-left:auto;font-variant-numeric:tabular-nums}`;
+  const fmt = (x, d = 2) => (x == null ? "—" : Number(x).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const here = () => location.pathname + location.search.replace(/([?&])i=[^&]*&?/, "$1").replace(/[?&]$/, "");
+
+  function tab(x) {
+    const d = x.key === "NATURALGAS" ? 2 : 0;
+    const up = (x.chg || 0) >= 0;
+    const st = [];
+    if (x.down) st.push(x.starting ? "starting…" : "desk off");
+    else if (!x.authorized) st.push("Groww not connected");
+    if (x.live_on) st.push(`<span class="lv">LIVE</span>`);
+    if (x.open) st.push(`<span class="tr">${esc(x.open.side)} ${x.open.pnl_pts >= 0 ? "+" : ""}${fmt(x.open.pnl_pts, d ? 2 : 1)}</span>`);
+    else if (x.signal && x.signal.status === "pending") st.push(`<span class="sg">signal</span>`);
+    if (!x.down && x.authorized && !x.open) st.push(x.market_open ? "watching" : "market closed");
+    const pl = x.trades ? `<span class="pl ${x.pnl_inr >= 0 ? "up" : "dn"}">${x.trades} tr · ₹${fmt(x.pnl_inr, 0)}</span>` : "";
+    const href = (location.pathname === "/live" ? "/" : here()).replace(/^$/, "/");
+    return `<a class="itab${x.key === I ? " on" : ""}" data-inst="1" href="${esc(href + (href.includes("?") ? "&" : "?") + "i=" + x.key)}">
+      <div class="r1"><span class="nm">${esc(x.name)}</span><span class="px">${fmt(x.spot, d)}</span>
+      <span class="ch ${up ? "up" : "dn"}">${x.chg_pct == null ? "" : (up ? "+" : "") + fmt(x.chg_pct, 2) + "%"}</span></div>
+      <div class="r2">${st.join(" ")}${pl}</div></a>`;
+  }
+
+  async function draw() {
+    let r;
+    try { r = await f0("/api/overview"); if (!r.ok) return; r = await r.json(); } catch { return; }
+    let bar = document.getElementById("itabs");
+    if (!bar) {
+      const s = document.createElement("style"); s.textContent = css; document.head.appendChild(s);
+      bar = document.createElement("nav"); bar.id = "itabs"; bar.className = "itabs";
+      document.body.insertBefore(bar, document.body.firstChild);
+    }
+    bar.innerHTML = (r.instruments || []).map(tab).join("");
+  }
+  const start = () => { draw(); setInterval(draw, 5000); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+})();

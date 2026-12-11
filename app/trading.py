@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import chain as ch
+from . import instrument as inst
 from .indicators import IST, ist_date
 from .rules import exit_check
 from .paths import DATA, SECRETS
@@ -148,7 +149,7 @@ class Desk:
         qty = lots * lot
         sig.update({
             "band": band, "strike": opt["strike"], "trading_symbol": opt["symbol"],
-            "contract": f"NIFTY {expiry:%d %b} {opt['strike']} {side}",
+            "contract": f"{inst.SHORT} {expiry:%d %b} {opt['strike']} {side}",
             "delta": opt["delta"], "theta": opt["theta"], "iv": opt["iv"], "oi": opt["oi"],
             "strike_candidates": opt["candidates"], **lv,
             "lots": lots, "lot_size": lot, "qty": qty,

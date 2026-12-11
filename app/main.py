@@ -23,6 +23,7 @@ from . import charges as charges_mod
 from . import chain as ch
 from . import archive, gaps, manage, pulse, server_mode
 from . import live as lt  # real Groww orders (app/live.py); `live` here is the Groww data feed
+from . import instrument as inst  # which instrument this desk trades (config/instruments.yaml)
 from . import users as users_mod
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
@@ -49,11 +50,20 @@ def load(name: str) -> dict:
     d = yaml.safe_load((CFG / name).read_text()) or {}
     if name == "guardrails.yaml" and KILL_FILE.exists():  # each desk (user) has its own Stop-trading switch
         d["kill_switch"] = bool(d.get("kill_switch")) or bool(json.loads(KILL_FILE.read_text()).get("on"))
+    # user, 2026-12-11: one desk per instrument, same rules in this instrument's points (app/instrument.py)
+    if name == "rules.yaml":
+        d = inst.rules(d)
+    elif name == "guardrails.yaml":
+        d = inst.guard(d)
+    elif name == "groww_tools.yaml":
+        d = inst.tools(d)
     return d
 
 
-def _day_qty() -> int:
+def _day_qty() -> int | None:
     g = load("guardrails.yaml")
+    if not inst.IS_NIFTY and not inst.lot_size():
+        return None  # lot size unknown until Groww's instrument list is loaded: don't rescale restored trades
     return int(g.get("default_lots", 1)) * int(g.get("lot_size", 65))
 
 
@@ -64,6 +74,7 @@ def _live_ready():
 
 
 GLITCH = Glitches()
+inst.load_cached()
 live = GrowwFeed("groww", GLITCH.wrap(mcp.call_tool), RealClock(), lambda: load("groww_tools.yaml"), _live_ready)
 S = {"provider": live, "mock": None, "dry_done": False, "desk": Desk().restore_today(time.time(), _day_qty()), "candles": {"5m": [], "15m": []}, "chain": None, "chain_at": 0,
      "snapshot": {}, "chain_view": None, "last_eval_bar": None, "rules_errors": [], "status": "", "error": None,
@@ -105,7 +116,7 @@ async def tick() -> None:
             S["gap_note"] = (f"Mac was asleep {_hm(gap[0])}–{_hm(gap[1])}: caught up from Groww history"
                              + (f" ({'; '.join(done)})" if done else ""))
             S["catchup_bar"] = None  # replay now, to adopt trades from the gap
-    heavy = dry() or t - S.get("candles_at", 0) >= 10 or not S["candles"]["5m"]
+    heavy = dry() or t - S.get("candles_at", 0) >= 10 * inst.PACE or not S["candles"]["5m"]
     try:
         if not heavy:
             raise _SkipCandles
@@ -127,7 +138,7 @@ async def tick() -> None:
         if dry() or not S["candles"]["5m"]:
             raise
         await ltp_candles(p, t)  # Groww's history tool is down: keep going on live prices
-    if dry() or t - S["chain_at"] > 20 or S["chain"] is None:
+    if dry() or t - S["chain_at"] > 20 * inst.PACE or S["chain"] is None:
         S["chain"], S["chain_at"] = await p.option_chain(), t
     if dry():
         pulse.record(S["chain"], t, save=False)
@@ -197,17 +208,20 @@ async def quick_prices(p) -> None:
     """2-second refresh of the live prices that matter (2 Groww get_ltp calls)."""
     ch_ = S["chain"]
     try:
-        raw = await p.call_tool("get_ltp", {"segment": "CASH", "query_type": "index", "search_queries": ["NIFTY"]})
         from .groww_data import _unwrap
-        q = next((v for v in ((_unwrap(raw) or {}).get("ltp_results") or {}).values() if v.get("symbol") == "NIFTY"), None)
+        sargs, pick = inst.spot_call()
+        raw = await p.call_tool("get_ltp", sargs)
+        q = pick((_unwrap(raw) or {}).get("ltp_results") or {})
         if q and q.get("ltp"):
             ch_["spot"] = float(q["ltp"])
+            S["spot_day"] = {"chg": q.get("day_change"), "pct": q.get("day_change_perc"), "t": time.time()}
         syms = {x["symbol"] for x in (S.get("watch") or {}).get("strikes", [])}
         syms |= {pos["trading_symbol"] for pos in S["desk"].positions if pos["status"] == "open"}
         syms |= pulse.pulse_symbols(ch_)  # premium pulse: 3 ITM CALLs + 3 ITM PUTs
         if syms:
-            raw = await p.call_tool("get_ltp", {"segment": "FNO", "query_type": "fno", "search_queries": sorted(syms)})
-            got = {v.get("symbol"): v.get("ltp") for v in ((_unwrap(raw) or {}).get("ltp_results") or {}).values()}
+            raw = await p.call_tool("get_ltp", {"segment": inst.I["segment"], "query_type": "fno",
+                                                "search_queries": [inst.query_id(x) for x in sorted(syms)]})
+            got = {inst.symbol_of(v): v.get("ltp") for v in ((_unwrap(raw) or {}).get("ltp_results") or {}).values()}
             for r in ch_["rows"]:
                 for sd in ("CE", "PE"):
                     if got.get(r[sd].get("symbol")):
@@ -219,10 +233,10 @@ async def quick_prices(p) -> None:
 
 async def ltp_candles(p, t: float) -> None:
     """Fallback when fetch_historical_candle_data fails: extend the last candles with Groww's live NIFTY price."""
-    raw = await p.call_tool("get_ltp", {"segment": "CASH", "query_type": "index", "search_queries": ["NIFTY"]})
     from .groww_data import _unwrap
-    res = (_unwrap(raw) or {}).get("ltp_results") or {}
-    q = next((v for v in res.values() if v.get("symbol") == "NIFTY"), None)
+    sargs, pick = inst.spot_call()
+    raw = await p.call_tool("get_ltp", sargs)
+    q = pick((_unwrap(raw) or {}).get("ltp_results") or {})
     if not q or not q.get("ltp"):
         raise MCPError("Groww history and live price both unavailable")
     px = float(q["ltp"])
@@ -456,7 +470,7 @@ async def price_loop() -> None:
                 pulse.record(S["chain"], time.time())
         except Exception:  # noqa: BLE001 — the main loop shows errors; prices just retry next round
             pass
-        await asyncio.sleep(max(0.2, 2 - (time.time() - t0)))
+        await asyncio.sleep(max(0.2, 2 * inst.PACE - (time.time() - t0)))
 
 
 async def live_loop() -> None:
@@ -488,6 +502,49 @@ async def lifespan(_app):
 app = FastAPI(title="Nifty Options Desk", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 app.middleware("http")(server_mode.guard)
+
+
+class _ShowInstrument:
+    """User, 2026-12-11: on the BANK NIFTY / SENSEX / NATURAL GAS desks, text that says NIFTY says that instrument,
+    and links/forms in the desk's own pages keep ?i=<instrument> so the gateway sends them back to this desk."""
+    TYPES = (b"application/json", b"text/html", b"javascript", b"text/markdown", b"text/plain")
+    LINK = re.compile(rb'((?:href|action|src)=")(/[^"#]*)"')
+
+    def __init__(self, app_):
+        self.app = app_
+
+    def _links(self, body: bytes) -> bytes:
+        q = f"i={inst.KEY}".encode()
+        return self.LINK.sub(lambda m: m.group(1) + m.group(2) + (b"&" if b"?" in m.group(2) else b"?") + q + b'"'
+                             if b"i=" not in m.group(2) else m.group(0), body)
+
+    async def __call__(self, scope, receive, send):
+        if inst.IS_NIFTY or scope["type"] != "http" or scope.get("path") in ("/static/inst.js", "/api/brief"):
+            return await self.app(scope, receive, send)
+        start, chunks = {}, []
+
+        async def grab(msg):
+            if msg["type"] == "http.response.start":
+                start.update(msg)
+                return
+            chunks.append(msg.get("body", b""))
+            if msg.get("more_body"):
+                return
+            body = b"".join(chunks)
+            hdrs = [(k, v) for k, v in start.get("headers", []) if k.lower() not in (b"content-length", b"etag", b"last-modified")]
+            ctype = next((v for k, v in hdrs if k.lower() == b"content-type"), b"")
+            if any(x in ctype for x in self.TYPES):
+                body = inst.show(body)
+                if b"text/html" in ctype:
+                    body = self._links(body)
+                hdrs = [(k, v) for k, v in hdrs if k.lower() != b"cache-control"] + [(b"cache-control", b"no-store")]
+            await send({**start, "headers": hdrs + [(b"content-length", str(len(body)).encode())]})
+            await send({"type": "http.response.body", "body": body})
+
+        await self.app(scope, receive, grab)
+
+
+app.add_middleware(_ShowInstrument)
 if server_mode.ON and not BEHIND_GATEWAY:  # hosted: compress JSON (state is ~67 KB → ~12 KB) to stay inside the free data allowance
     from fastapi.middleware.gzip import GZipMiddleware
     app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -692,6 +749,8 @@ def _build_mock(scenario: str, speed: float, base: float = 25900.0) -> GrowwMock
 
 @app.post("/api/dryrun/start")
 def dryrun_start(body: dict = Body(default={})):
+    if not inst.IS_NIFTY:
+        raise HTTPException(400, "The practice run (dry run) is on the Nifty tab only.")
     scenario = body.get("scenario", "bull")
     speed = float(body.get("speed", 120))
     base = (S["chain"] or {}).get("spot") if not dry() else None  # start the mock near the real Nifty level
@@ -855,8 +914,8 @@ def obs_block(ps: list[dict]) -> dict:
 
 
 PLAIN = {  # failed rule → what the desk is waiting for, in plain words
-    "room_up gte": "NIFTY has used most of today's usual range: only {v:.0f} pts of room up (needs 100)",
-    "room_down gte": "NIFTY has used most of today's usual range: only {v:.0f} pts of room down (needs 100)",
+    "room_up gte": "NIFTY has used most of today's usual range: only {vs} pts of room up (needs {bs})",
+    "room_down gte": "NIFTY has used most of today's usual range: only {vs} pts of room down (needs {bs})",
     "rsi_14 lte": "RSI too hot ({v:.0f}): waiting for a pullback", "rsi_14 gte": "momentum too weak (RSI {v:.0f})",
     "ext_atr lte": "price has run too far from EMA 20: waiting for a pullback",
     "pullback gt": "waiting for a dip to the 9 EMA and a fresh green candle",
@@ -874,7 +933,10 @@ def _plain(c: dict) -> str:
     for k, msg in PLAIN.items():
         if key.startswith(k) or k in key:
             try:
-                return msg.format(v=float(c.get("a_val") or 0))
+                b, v = c.get("b"), float(c.get("a_val") or 0)
+                b = b if isinstance(b, (int, float)) else 0
+                f = lambda x: f"{x:.0f}" if abs(x) >= 20 else f"{x:.2f}".rstrip("0").rstrip(".")  # noqa: E731
+                return msg.format(v=v, b=b, vs=f(v), bs=f(b))
             except (TypeError, ValueError):
                 return msg
     return f"{c['a']} {c['op']} {c.get('b', '')}"
@@ -1254,6 +1316,8 @@ def _rs(x: float) -> str:
 
 
 SETUP_NAME = {"trend_dip": "P1 trend dip", "calm_pullback": "P3 calm pullback", "trend_pullback": "A trend pullback",
+              "sr_bounce": "S/R bounce at support", "sr_breakdown": "S/R support breakdown", "sr_reject": "S/R rejection at resistance",
+              "sr_breakout": "S/R resistance breakout", "vwap_trend": "VWAP trend pullback",
               "orb_breakout": "B opening-range breakout", "strong_trend": "C strong-trend pullback"}
 
 
@@ -1617,8 +1681,14 @@ def day_levels(t: float) -> dict | None:
     pd = ist_date(prev[-1]["t"])
     pb = [b for b in prev if ist_date(b["t"]) == pd]
     tb = [b for b in c5 if ist_date(b["t"]) == day]
+    # user, 2026-12-11: the day range 9:15–9:35 (orb_minutes): high = resistance, low = support for the S/R setups
+    orm = int(load("rules.yaml").get("orb_minutes", 20))
+    orb = [b for b in tb if b["t"] < tb[0]["t"] + orm * 60] if tb else []
+    done = bool(tb) and t >= tb[0]["t"] + orm * 60
     return {"prev_day": pd.strftime("%a %-d %b"), "prev_high": max(b["h"] for b in pb), "prev_low": min(b["l"] for b in pb),
-            "prev_close": pb[-1]["c"], "today_open": tb[0]["o"] if tb else None}
+            "prev_close": pb[-1]["c"], "today_open": tb[0]["o"] if tb else None,
+            "range_high": max(b["h"] for b in orb) if orb else None, "range_low": min(b["l"] for b in orb) if orb else None,
+            "range_done": done, "range_label": f"9:15–{datetime.fromtimestamp(tb[0]['t'] + orm * 60, IST):%H:%M}" if tb else ""}
 
 
 # ── Live trading page (user, 2026-12-11): each user's own Groww Trade API key, TOTP secret, registered IP, ON/OFF ──
@@ -1631,7 +1701,12 @@ def _live_page(msg: str = "", err: str = "") -> HTMLResponse:
     ipline = (f'<p>Registered IP: <b>{e(c.get("ip") or "not set")}</b> · your internet IP now: <b>{e(ip_now or "checking…")}</b> '
               + ("✅" if v["ip_ok"] else "⚠ different: Groww will reject orders" if v["ip_ok"] is False else "") + "</p>")
     alerts = "".join(f'<div class="al {a["level"]}">{datetime.fromtimestamp(a["t"], IST):%H:%M} · {e(a["msg"])}</div>' for a in reversed(v["alerts"]))
-    body = ("<h1>Live trading</h1>" + head
+    note = ("" if inst.IS_NIFTY else
+            f'<div class="err">This is the <b>{e(inst.NAME)}</b> desk ({e(inst.I["exchange"])} {e(inst.I["segment"])}). Its Live switch is '
+            f'separate from the Nifty desk\'s; the Groww key below is shared by all your desks. Live orders for {e(inst.NAME)} have never been '
+            "tried on Groww, and the rules were only tested on Nifty. Each desk with Live ON can hold its own trade at the "
+            "same time, so check your Groww funds cover all of them.</div>")
+    body = (f"<h1>Live trading · {e(inst.NAME)}</h1>" + note + head
             + (f'<div class="ok">{e(msg)}</div>' if msg else "") + (f'<div class="err">{e(err)}</div>' if err else "")
             + "<p>When Live is ON, every trade the desk counts by your rules (entries until 14:30, one at a time) also goes to "
               "Groww: market BUY, 1 lot, then a target/stop-loss order held at Groww. The desk's own exits (early exit, 15:00 "
@@ -1712,6 +1787,33 @@ async def live_post(request: Request):
     return _live_page(err="Unknown action.")
 
 
+@app.get("/api/brief")
+def api_brief():
+    """User, 2026-12-11: one line per instrument for the tabs on top of every page (gateway /api/overview)."""
+    t = now()
+    desk: Desk = S["desk"]
+    lv = day_levels(t) or {}
+    spot = (S["chain"] or {}).get("spot") or ((S["candles"]["5m"] or [{}])[-1].get("c"))
+    pc = lv.get("prev_close")
+    op = next((p for p in desk.positions if p["status"] == "open" and not p.get("observed")), None)
+    counted = [p for p in desk.today_positions(t) if not p.get("observed")]
+    sig = next((x for x in desk.signals if x.get("created", 0) > t - 900), None)
+    sd = S.get("spot_day") or {}
+    if sd.get("pct") is not None and time.time() - sd.get("t", 0) < 120:  # Groww's own day change (MCX runs past 15:30)
+        chg, pct = sd.get("chg"), sd["pct"]
+    else:
+        chg, pct = (round(spot - pc, 2), round(100 * (spot - pc) / pc, 2)) if spot and pc else (None, None)
+    return {**inst.info(), "spot": spot, "chg": chg, "chg_pct": round(pct, 2) if pct is not None else None,
+            "authorized": bool(oauth.access_token()), "error": S["error"], "market_open": is_market_open(t),
+            "live_on": bool(lt.switch().get("on", False) and lt.configured()),
+            "kill": bool(effective_guard().get("kill_switch")),
+            "open": {"side": op["side"], "contract": op["contract"], "pnl_pts": op.get("pnl_pts"), "pnl_inr": op.get("pnl_inr"),
+                     "live": bool((op.get("live") or {}).get("fill"))} if op else None,
+            "trades": len(counted), "pnl_inr": round(sum(p.get("pnl_inr") or 0 for p in counted)),
+            "signal": {"side": sig.get("side"), "status": sig.get("status"), "setup": sig.get("setup")} if sig else None,
+            "updated": S["last_update"]}
+
+
 @app.get("/api/state")
 def api_state():
     guard, rules = effective_guard(), load("rules.yaml")
@@ -1722,11 +1824,11 @@ def api_state():
     rows = []
     if S["chain"] and cv:
         atm = cv["summary"]["atm"]
-        rows = [r for r in S["chain"]["rows"] if abs(r["strike"] - atm) <= 300]
+        rows = [r for r in S["chain"]["rows"] if abs(r["strike"] - atm) <= max(300 * inst.SCALE, 3 * inst.I["strike_step"])]
     p = S["provider"]
     m = S["mock"]
     return {
-        "now": t, "feed": p.name, "dry_run": dry(), "day": day_info(t, rules),
+        "now": t, "feed": p.name, "dry_run": dry(), "day": day_info(t, rules), "instrument": inst.info(),
         "dry": {"scenario": m.scenario, "speed": m.clock.speed, "support": m.support,
                 "resistance": m.resistance, "paused": m.clock.frozen is not None} if dry() else None,
         "market_open": is_market_open(t), "levels": day_levels(t),

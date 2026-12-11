@@ -11,6 +11,10 @@
 - Groww login: on the Mac the gateway listens on Groww's localhost:52155 redirect and forwards it to /auth/callback,
   which lands on the desk of whoever is logged in in that browser. On the server it's the paste-back page, per desk.
 - With no users yet it serves the original desk without a login, as before.
+- Instruments (user, 2026-12-11): every user gets one desk per instrument in config/instruments.yaml (NIFTY, BANKNIFTY,
+  SENSEX, NATURALGAS), same rules. NIFTY is the original desk (same port, same data); the others run on port + 10·n
+  with data in <desk data>/inst/<KEY> and the user's Groww login shared. Requests carry ?i=<KEY> (static/inst.js adds
+  it; else the page they came from, else NIFTY). /api/overview = one line per instrument for the tabs on every page.
 
 Run: .venv/bin/uvicorn app.gateway:app --port 8000 (./run.sh does this).
 """
@@ -28,11 +32,13 @@ from html import escape
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from urllib.parse import parse_qs, urlparse
 
-from . import server_mode, users
+from . import instrument, server_mode, users
 from .paths import ROOT
+
+INSTS = instrument.keys()   # NIFTY first
 
 PORT = 8000
 PIDS = ROOT / "data" / "desks.pid"
@@ -41,10 +47,10 @@ HOP = {"connection", "keep-alive", "transfer-encoding", "te", "upgrade", "proxy-
 
 
 class Desk:
-    """One user's desk process."""
+    """One user's desk process for one instrument."""
 
-    def __init__(self, name: str, port: int, data, secrets_dir):
-        self.name, self.port, self.data, self.secrets = name, port, data, secrets_dir
+    def __init__(self, name: str, port: int, data, secrets_dir, inst: str = "NIFTY"):
+        self.name, self.port, self.data, self.secrets, self.inst = name, port, data, secrets_dir, inst
         self.token = secrets.token_hex(24)
         self.proc: subprocess.Popen | None = None
         self.stopping = False
@@ -53,7 +59,7 @@ class Desk:
     async def run(self) -> None:
         delay = 2
         while not self.stopping:
-            env = {**os.environ, "DESK_GATEWAY_TOKEN": self.token, "DESK_USER": self.name}
+            env = {**os.environ, "DESK_GATEWAY_TOKEN": self.token, "DESK_USER": self.name, "DESK_INSTRUMENT": self.inst}
             env.pop("DESK_PASSWORD", None)
             if self.data:
                 env["DESK_DATA"], env["DESK_SECRETS"] = str(self.data), str(self.secrets)
@@ -66,7 +72,7 @@ class Desk:
             await asyncio.to_thread(self.proc.wait)
             if self.stopping:
                 break
-            print(f"[gateway] desk of {self.name} stopped (code {self.proc.returncode}); restarting", flush=True)
+            print(f"[gateway] {self.inst} desk of {self.name} stopped (code {self.proc.returncode}); restarting", flush=True)
             delay = 2 if time.time() - t0 > 60 else min(delay * 2, 60)
             await asyncio.sleep(delay)
 
@@ -82,13 +88,13 @@ class Desk:
             self.task.cancel()
 
 
-DESKS: dict[str, Desk] = {}
-LEGACY: Desk | None = None   # no users yet: the original desk, no login
+DESKS: dict[tuple[str, str], Desk] = {}   # (user, instrument) → desk
+LEGACY: dict[str, Desk] = {}               # no users yet: the original desks, no login
 client = httpx.AsyncClient(timeout=httpx.Timeout(60, connect=5), follow_redirects=False)
 
 
 def _save_pids() -> None:
-    pids = [str(d.proc.pid) for d in [*DESKS.values(), LEGACY] if d and d.proc]
+    pids = [str(d.proc.pid) for d in [*DESKS.values(), *LEGACY.values()] if d and d.proc]
     PIDS.parent.mkdir(exist_ok=True)
     PIDS.write_text("\n".join(pids))
 
@@ -105,24 +111,47 @@ def _kill_leftovers() -> None:
     time.sleep(1)
 
 
+def _dirs(data, sec, inst: str):
+    """NIFTY keeps the desk's own folders; another instrument gets <data>/inst/<KEY> and shares the Groww login."""
+    if inst == "NIFTY":
+        return data, sec
+    return (data or ROOT / "data") / "inst" / inst, sec or ROOT / ".secrets"
+
+
 async def sync_desks() -> None:
-    """Start a desk for every user, stop desks of removed users."""
-    global LEGACY
+    """Start the desks (one per instrument) of every user, stop desks of removed users."""
     all_users = users.layout()
     if all_users and LEGACY:
-        await LEGACY.stop()
-        LEGACY = None
+        await asyncio.gather(*(d.stop() for d in LEGACY.values()))
+        LEGACY.clear()
     if not all_users and not LEGACY:
-        LEGACY = Desk("local", users.PORT_BASE, None, None)
-        LEGACY.task = asyncio.create_task(LEGACY.run())
-    for name in list(DESKS):
-        if name not in all_users:
-            await DESKS.pop(name).stop()
-    for name, u in all_users.items():
-        if name not in DESKS:
-            data, sec = users.desk_dirs(name, u)
-            d = DESKS[name] = Desk(name, u["port"], data, sec)
+        for n, k in enumerate(INSTS):
+            data, sec = _dirs(None, None, k)
+            d = LEGACY[k] = Desk("local", users.PORT_BASE + 10 * n, data, sec, k)
             d.task = asyncio.create_task(d.run())
+    for key in list(DESKS):
+        if key[0] not in all_users:
+            await DESKS.pop(key).stop()
+    for name, u in all_users.items():
+        base_data, base_sec = users.desk_dirs(name, u)
+        for n, k in enumerate(INSTS):
+            if (name, k) not in DESKS:
+                data, sec = _dirs(base_data, base_sec, k)
+                d = DESKS[(name, k)] = Desk(name, u["port"] + 10 * n, data, sec, k)
+                d.task = asyncio.create_task(d.run())
+
+
+def _inst(request: Request) -> str:
+    """Which instrument a request is for: ?i=, else the page it came from, else NIFTY."""
+    for q in (request.url.query, urlparse(request.headers.get("referer", "")).query):
+        k = (parse_qs(q).get("i") or [""])[0].upper()
+        if k in INSTS:
+            return k
+    return INSTS[0]
+
+
+def _desk(who: dict, inst: str) -> Desk | None:
+    return LEGACY.get(inst) if not server_mode.auth_on() else DESKS.get((who["name"], inst))
 
 
 async def callback_listener() -> None:
@@ -151,12 +180,11 @@ async def lifespan(_app):
     cb = asyncio.create_task(callback_listener() if not server_mode.ON else asyncio.sleep(0))
     yield
     cb.cancel()
-    await asyncio.gather(*(d.stop() for d in [*DESKS.values(), LEGACY] if d))
+    await asyncio.gather(*(d.stop() for d in [*DESKS.values(), *LEGACY.values()] if d))
     PIDS.unlink(missing_ok=True)
 
 
 app = FastAPI(title="Nifty Options Desk gateway", lifespan=lifespan)
-app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if server_mode.ON:  # hosted: compress JSON to stay inside the free data allowance
     from fastapi.middleware.gzip import GZipMiddleware
     app.add_middleware(GZipMiddleware, minimum_size=1000)
@@ -178,7 +206,29 @@ def _who(request: Request) -> dict | None:
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True, "desks": {n: bool(d.proc and d.proc.poll() is None) for n, d in DESKS.items()}}
+    return {"ok": True, "desks": {f"{n}/{k}": bool(d.proc and d.proc.poll() is None) for (n, k), d in DESKS.items()}}
+
+
+@app.get("/api/overview")
+async def api_overview(request: Request):
+    """User, 2026-12-11: every instrument at a glance (the tabs on top of each page)."""
+    who = _who(request)
+    if not who:
+        return JSONResponse({"detail": "log in first"}, 401)
+
+    async def one(k: str) -> dict:
+        d = _desk(who, k)
+        base = {"key": k, "name": instrument.ALL[k]["name"]}
+        if not d:
+            return {**base, "down": True}
+        try:
+            r = await client.get(f"http://127.0.0.1:{d.port}/api/brief", timeout=3,
+                                 headers={"x-desk-token": d.token, "x-desk-user": who["name"] or ""})
+            return {**base, **r.json()} if r.status_code == 200 else {**base, "down": True}
+        except (httpx.HTTPError, ValueError):
+            return {**base, "down": True, "starting": True}
+
+    return {"instruments": await asyncio.gather(*(one(k) for k in INSTS))}
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -282,6 +332,17 @@ async def admin_users_post(request: Request):
     return _users_page(me, err="Unknown action.")
 
 
+# ── static files: through the desk once logged in (so each instrument's pages say its name), else plain ──
+@app.get("/static/{fp:path}")
+async def static_files(fp: str, request: Request):
+    if _who(request):
+        return await proxy("static/" + fp, request)
+    f = (ROOT / "static" / fp).resolve()
+    if not f.is_file() or (ROOT / "static").resolve() not in f.parents:
+        return JSONResponse({"detail": "not found"}, 404)
+    return FileResponse(f)
+
+
 # ── everything else: the logged-in user's own desk ──
 @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
 async def proxy(path: str, request: Request):
@@ -290,7 +351,8 @@ async def proxy(path: str, request: Request):
         if request.url.path.startswith("/api/") or request.method != "GET":
             return JSONResponse({"detail": "log in first"}, 401)
         return RedirectResponse("/login", 303)
-    desk = LEGACY if not server_mode.auth_on() else DESKS.get(who["name"])
+    inst = _inst(request)
+    desk = _desk(who, inst)
     if not desk:
         return JSONResponse({"detail": "your desk isn't running"}, 503)
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP}
@@ -307,4 +369,7 @@ async def proxy(path: str, request: Request):
                                     "<p>Give it a few seconds, then reload.</p><a class='btn' href='/'>Reload</a>"), 503)
             await asyncio.sleep(0.5)
     out = {k: v for k, v in r.headers.items() if k.lower() not in HOP and k.lower() != "set-cookie"}
+    loc = out.get("location")
+    if inst != INSTS[0] and loc and loc.startswith("/") and "i=" not in loc:  # keep redirects on this instrument
+        out["location"] = loc + ("&" if "?" in loc else "?") + f"i={inst}"
     return Response(r.content, r.status_code, out)

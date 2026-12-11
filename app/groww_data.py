@@ -37,8 +37,10 @@ def is_market_open(ts: float) -> bool:
 
 
 def trading_symbol(expiry: date, strike: int, side: str) -> str:
-    """Groww contract id, e.g. NIFTY26D0825900CE (verified against Groww's contract search)."""
-    return f"NIFTY{expiry:%y}{MONTH_CODE[expiry.month]}{expiry:%d}{strike}{side}"
+    """Groww contract id, e.g. NIFTY26D0825900CE (verified against Groww's contract search); other instruments come
+    from Groww's instrument list (app/instrument.py)."""
+    from . import instrument as inst
+    return inst.contract_symbol(expiry, strike, side)
 
 
 def _unwrap(x):
@@ -158,11 +160,18 @@ class GrowwFeed:
 
     async def option_chain(self) -> dict:
         """Assemble a full chain: OI walls/PCR (OI analysis) + greeks and LTP for ATM ±N strikes."""
+        from . import instrument as inst
+        if self.name != "dryrun":
+            await inst.ensure_csv()
+        n = int((self.tools_cfg().get("greeks") or {}).get("strikes_each_side", 4))
+        if self.name != "dryrun":
+            n = max(n, int(inst.I.get("strikes_each_side") or 0))  # reach max_itm_points deep (≤ 200 NIFTY-equivalent)
+        if self.name != "dryrun" and not inst.I.get("oi_symbol"):
+            return await self._chain_no_oi(n)
         tool, args = self._tool("oi_analysis")
         oi = parse_oi(await self.call_tool(tool, args))
         expiry = date.fromisoformat(oi["expiry"])
-        n = int((self.tools_cfg().get("greeks") or {}).get("strikes_each_side", 4))
-        step = 50
+        step = inst.I["strike_step"] if self.name != "dryrun" else 50
         near = [oi["atm"] + i * step for i in range(-n, n + 1)]
         rows = {k: {"strike": k, "CE": {"oi": c}, "PE": {"oi": p}} for k, c, p in zip(oi["strikes"], oi["ce_oi"], oi["pe_oi"])}
         for k in near:
@@ -170,8 +179,12 @@ class GrowwFeed:
         # greeks (≤20 contracts per call)
         gtool, gargs = self._tool("greeks")
         queries = [greeks_query(expiry, k, sd) for k in near for sd in ("CE", "PE")]
-        g = _unwrap(await self.call_tool(gtool, {**gargs, "search_queries": queries[:20], "expiry": expiry.isoformat()}))
-        for x in (g or {}).get("fno_contract_greeks", []):
+        greeks = []
+        for i in range(0, len(queries), 20):  # ≤ 20 contracts per call
+            g = _unwrap(await self.call_tool(gtool, {**gargs, "search_queries": [inst.query_id(q) for q in queries[i:i + 20]],
+                                                      "expiry": expiry.isoformat()}))
+            greeks += (g or {}).get("fno_contract_greeks", [])
+        for x in greeks:
             k, sd = int(x["strikePrice"]), x["optionType"]
             if k in rows:
                 rows[k][sd].update(delta=x.get("delta"), theta=x.get("theta"), gamma=x.get("gamma"),
@@ -179,8 +192,8 @@ class GrowwFeed:
         # LTP + volume
         ltool, largs = self._tool("ltp")
         syms = [trading_symbol(expiry, k, sd) for k in near for sd in ("CE", "PE")]
-        lp = _unwrap(await self.call_tool(ltool, {**largs, "search_queries": syms}))
-        by_sym = {v.get("symbol"): v for v in ((lp or {}).get("ltp_results") or {}).values()}
+        lp = _unwrap(await self.call_tool(ltool, {**largs, "search_queries": [inst.query_id(x) for x in syms]}))
+        by_sym = {inst.symbol_of(v): v for v in ((lp or {}).get("ltp_results") or {}).values()}
         for k in near:
             for sd in ("CE", "PE"):
                 q = by_sym.get(trading_symbol(expiry, k, sd))
@@ -198,6 +211,42 @@ class GrowwFeed:
         return {"spot": oi["spot"], "pcr": oi["pcr"], "atm": oi["atm"], "expiry": oi["expiry"],
                 "lot_size": oi["lot_size"], "total_call_oi": oi["total_call_oi"], "total_put_oi": oi["total_put_oi"],
                 "rows": out}
+
+    async def _chain_no_oi(self, n: int) -> dict:
+        """MCX (Natural Gas): Groww has no OI analysis and no greeks there. Chain = ATM ±n strikes of the nearest
+        expiry from Groww's instrument list, premiums from get_ltp, IV/delta/theta from the premium (Black-Scholes)
+        on the near-month future. No OI → PCR and OI walls are None (R4–R6 are skipped for this instrument)."""
+        from . import instrument as inst
+        expiry = inst.expiry()
+        if not expiry:
+            raise ValueError(f"Groww's instrument list has no {inst.NAME} options")
+        args, pick = inst.spot_call()
+        ltool, largs = self._tool("ltp")
+        res = (_unwrap(await self.call_tool(ltool, {**largs, **args})) or {}).get("ltp_results") or {}
+        q = pick(res)
+        if not q or not q.get("ltp"):
+            raise ValueError(f"Groww: no live price for {inst.NAME}")
+        spot = float(q["ltp"])
+        step = inst.I["strike_step"]
+        atm = int(round(spot / step) * step)
+        near = [atm + i * step for i in range(-n, n + 1)]
+        syms = {(k, sd): trading_symbol(expiry, k, sd) for k in near for sd in ("CE", "PE")}
+        lp = _unwrap(await self.call_tool(ltool, {**largs, "search_queries": [inst.query_id(x) for x in syms.values()]}))
+        by_sym = {inst.symbol_of(v): v for v in ((lp or {}).get("ltp_results") or {}).values()}
+        yrs = inst.years_to(expiry, self.clock.now())
+        out = []
+        for k in near:
+            r = {"strike": k}
+            for sd in ("CE", "PE"):
+                v = by_sym.get(syms[(k, sd)]) or {}
+                leg = {"oi": 0, "symbol": syms[(k, sd)], "ltp": v.get("ltp"), "volume": v.get("volume"), "contract_oi": None,
+                       "delta": None, "theta": None, "gamma": None, "vega": None, "iv": None}
+                if v.get("ltp"):
+                    leg.update(inst.implied(float(v["ltp"]), spot, k, yrs, sd) or {})
+                r[sd] = leg
+            out.append(r)
+        return {"spot": spot, "pcr": None, "atm": atm, "expiry": expiry.isoformat(), "lot_size": inst.lot_size(),
+                "total_call_oi": None, "total_put_oi": None, "no_oi": True, "rows": out}
 
 
 # ── dry-run backend: answers Groww's tools with Groww's payload shapes ─────────

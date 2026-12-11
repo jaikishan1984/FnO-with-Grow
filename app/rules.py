@@ -25,7 +25,7 @@ OPS = {
 }
 UNARY = {"rising", "falling"}
 OPERAND = re.compile(r"^(close|open|high|low|supertrend_dir|prev_day_high|prev_day_low|orb_high|orb_low|opening_signal"
-                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down|rsi_chg|macd_atr|range_atr|body"
+                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down|rsi_chg|macd_atr|range_atr|body|sup_dist|res_dist|close_pos"
                      r"|(ema|rsi|atr)_(\d+))$")
 TFS = {**TF_SECONDS, "fut5m": 300}  # fut5m = NIFTY futures 5m candles (have volume → VWAP)
 
@@ -77,6 +77,12 @@ class Series:
             s = [b["c"] - b["o"] for b in c]
         elif name == "range_atr":  # this candle's high − low in ATRs (small = calm candle)
             s = [(b["h"] - b["l"]) / a if a else None for b, a in zip(c, self.get("atr_14"))]
+        elif name in ("sup_dist", "res_dist"):  # user, 2026-12-11: how close this candle came to the 9:15–9:35 low / high
+            lo, hi = self.get("orb_low"), self.get("orb_high")
+            s = [(b["l"] - l if l is not None else None) if name == "sup_dist" else (h - b["h"] if h is not None else None)
+                 for b, l, h in zip(c, lo, hi)]
+        elif name == "close_pos":  # where the candle closed in its range: 1 = at the high (strong green), 0 = at the low
+            s = [(b["c"] - b["l"]) / (b["h"] - b["l"]) if b["h"] > b["l"] else 0.5 for b in c]
         elif name == "vwap":
             s = vwap(c)
         elif name == "vol_ratio":

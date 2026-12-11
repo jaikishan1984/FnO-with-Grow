@@ -56,6 +56,21 @@ Data comes only from **Groww's official MCP server** (you log in with your own G
 - `address already in use` → the desk is already running in another black window: use that one, or close it and start again.
 - Packages failed to install → delete the `.venv` folder inside `FnO-with-Grow` and double-click `run.bat` again.
 
+## Instruments: NIFTY, BANK NIFTY, SENSEX, NATURAL GAS
+
+The desk watches four instruments at once, each on its own desk with the **same rules**. The tabs at the top of every
+page show all four (price, day change, open trade, today's trades and ₹ P&L, LIVE); click one to see its full desk.
+
+- Point values in the rules (+20 / −20 option pts, room 100, strong candle 30, ≤ 200 ITM …) are written for NIFTY and
+  scaled to each instrument's normal daily range: BANK NIFTY ×2.85, SENSEX ×3.25, NATURAL GAS ×0.025
+  (`config/instruments.yaml`). The rules were tested on NIFTY only.
+- NATURAL GAS (MCX): Groww gives no OI/PCR data for it, so the PCR / OI-wall rules are skipped there. It is watched in the
+  same 9:15–15:30 hours as the others.
+- Each instrument has its own Stop trading button, journal, history and **Live switch**. Live starts OFF for the new
+  ones; turn it on per tab on its Live page (the Groww key is shared). Several desks with Live ON can each hold a trade
+  at the same time, so keep enough funds in Groww.
+- One Groww login covers all four. The practice run (dry run) is on the NIFTY tab.
+
 ## What it does
 
 - **9:15–9:30 · Opening:** first tile shows the 9:15–9:30 result (🟢 GREEN / 🔴 RED / ⚪ NEUTRAL) from a 10-indicator meter.
