@@ -223,7 +223,7 @@ async function refresh() {
   $("killBtn").hidden = off; if (off) { $("modes").hidden = true; $("stopnote").hidden = true; }
   $("offnote").hidden = !off;
   if (off) $("offnote").innerHTML = `<span class="mood">${ses.weekend ? "🏖️" : "🌙"}</span><span><b>Off hours</b> · market opens ${ses.opens_label}`
-    + ` · trading buttons appear at ${ses.unlock_label}${ses.weekend ? " · have a great weekend 👍" : " · see you then 👍"}</span>`;
+    + ` · trading buttons appear ${ses.unlock_label}${ses.weekend ? " · have a great weekend 👍" : " · see you then 👍"}</span>`;
   renderPractice(); renderAction(); renderStrength(); renderScore(); renderDay(); renderGlitches(); renderDetails();
   return true;
 }

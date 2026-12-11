@@ -387,7 +387,7 @@ news. From Google News, refreshed every 30 minutes.</p><div class="news">{"".joi
 
 def _phase(items: list[dict], n) -> dict:
     """What the market is doing right now, across this user's desks: open / mcx (commodity only) / preopen / closed."""
-    ses = [(x, x.get("session") or {}) for x in items]
+    ses = [(x, x["session"]) for x in items if x.get("session")]   # a desk still starting has no session yet: leave it out
     opn = [x for x, s in ses if s.get("open")]
     pre = [(x, s) for x, s in ses if s.get("phase") == "preopen"]
     nse = [x for x in opn if "MCX" not in ((x.get("session") or {}).get("exchange") or "")]
@@ -396,6 +396,24 @@ def _phase(items: list[dict], n) -> dict:
     nxt = min((s.get("opens_ts") or 9e18 for _, s in closed), default=None)
     mode = "open" if nse else "mcx" if opn else "preopen" if pre else "closed"
     return {"mode": mode, "open": opn, "pre": pre, "closed": closed, "weekend": weekend, "next_ts": nxt}
+
+
+def _first_day(ph: dict) -> str:
+    """The day+date the first closed market opens again ("Monday 14 Dec")."""
+    s = min((t for _, t in ph["closed"]), key=lambda t: t.get("opens_ts") or 9e18, default={})
+    return s.get("opens_day") or "Monday"
+
+
+def _nse_next(ph: dict) -> str:
+    """"on Monday 14 Dec at 9:15 AM" for NSE/BSE, from their desks' sessions."""
+    s = next((t for _, t in ph["closed"] if "MCX" not in (t.get("exchange") or "")), {})
+    return f"on {s.get('opens_day')} at {s.get('opens_time')}" if s.get("opens_day") else "on the next trading day"
+
+
+def _nse_today(ph: dict) -> bool:
+    """NSE/BSE still open later today (morning before 9:15), not done for the day."""
+    return any("MCX" not in (t.get("exchange") or "") and (t.get("opens_label") or "").startswith("today")
+               for _, t in ph["closed"])
 
 
 def _status_html(ph: dict) -> str:
@@ -408,12 +426,12 @@ def _status_html(ph: dict) -> str:
             seen.add(s.get("exchange"))
             names = ", ".join(escape(y["name"]) for y, t in lst if t.get("exchange") == s.get("exchange"))
             out.append(f'<li><b>{escape(s.get("exchange") or "")}</b> ({names}) opens <b>{escape(s.get("opens_label") or "")}</b>'
-                       f' · Start trading from {escape(s.get("unlock_label") or "")}</li>')
+                       f' · trading buttons from {escape(s.get("unlock_time") or "")}</li>')
         return "".join(out)
     cd = (f'<div class="cd">Next market opens in <b id="cd" data-t="{ph["next_ts"]:.0f}">…</b></div>' if ph["next_ts"] and ph["next_ts"] < 9e17 else "")
     if ph["mode"] == "closed":
         if ph["weekend"]:
-            head, sub, ic = "Markets are closed for the weekend", "Nothing to trade, nothing to start or stop. Have a great weekend and good learning. See you on Monday 👍", "🏖️"
+            head, sub, ic = "Markets are closed for the weekend", f"Nothing to trade, nothing to start or stop. Have a great weekend and good learning. See you on {escape(_first_day(ph))} 👍", "🏖️"
         else:
             head, sub, ic = "No desk is open right now", "Nothing to trade, nothing to start or stop yet. Rest, prepare your plan, and come back fresh 👍", "🌙"
         return f'<section class="status s-closed"><div class="si">{ic}</div><div><h3>{head}</h3><p>{sub}</p><ul>{opens(ph["closed"])}</ul>{cd}</div></section>'
@@ -423,11 +441,11 @@ def _status_html(ph: dict) -> str:
     if ph["mode"] == "preopen":
         names = ", ".join(escape(x["name"]) for x, _ in ph["pre"])
         s = ph["pre"][0][1]
-        return (f'<section class="status s-pre"><div class="si">⏰</div><div><h3>Get ready: {names} opens at {escape((s.get("opens_label") or "").split(" ", 1)[-1])}</h3>'
+        return (f'<section class="status s-pre"><div class="si">⏰</div><div><h3>Get ready: {names} opens today ({escape(s.get("opens_day") or "")}) at {escape(s.get("opens_time") or "")}</h3>'
                 f'<p>Trading buttons are on now. Open your desk, check Groww is connected, and wait for your setup.</p>{cd}</div></section>')
     on = ", ".join(f'{escape(x["name"])} (till {escape((x.get("session") or {}).get("closes_label") or "")})' for x in ph["open"])
     if ph["mode"] == "mcx":
-        return (f'<section class="status s-mcx"><div class="si">🛢️</div><div><h3>Commodity time</h3><p>NSE and BSE are closed for today; '
+        return (f'<section class="status s-mcx"><div class="si">🛢️</div><div><h3>Commodity time</h3><p>{"NSE and BSE open later today" if _nse_today(ph) else "NSE and BSE are closed for today"} (they open {escape(_nse_next(ph))}); '
                 f'<b>{on}</b> is open on MCX. The other desks have nothing to start or stop until they open.</p><ul>{opens(ph["closed"])}</ul></div></section>')
     return (f'<section class="status s-open"><div class="si">🟢</div><div><h3>Markets open</h3><p><b>{on}</b>. Trade your rules; '
             f'one trade at a time.</p>{"<ul>" + opens(ph["closed"]) + "</ul>" if ph["closed"] else ""}</div></section>')
@@ -439,8 +457,10 @@ def _hero(hello: str, name: str, n, ph: dict | None = None) -> str:
     who = f', <span class="nm">{escape(name)}</span>' if name else ""
     mode = (ph or {}).get("mode", "open")
     qs = QUOTES_MCX if mode == "mcx" else (QUOTES_WEEKEND if (ph or {}).get("weekend") else QUOTES_REST) if mode == "closed" else QUOTES
-    lead = {"mcx": "Equity desks are done for today, commodities are live. Stay sharp, keep it small, and finish strong.",
-            "closed": ("Markets are resting, so can you. Recharge, learn, and come back hungry on Monday."
+    lead = {"mcx": ("Commodities are live and NSE/BSE open soon. Settle in, check your plan, and start calm."
+                    if ph and _nse_today(ph) else
+                    "Equity desks are done for today, commodities are live. Stay sharp, keep it small, and finish strong."),
+            "closed": (f"Markets are resting, so can you. Recharge, learn, and come back hungry on {_first_day(ph or {"closed": []})}."
                        if (ph or {}).get("weekend") else "No market is open yet. Use this quiet time to prepare: today can be your day."),
             }.get(mode, "Today is your day. Trade your rules, respect the risk, and finish the day proud of how you played it.")
     QUOTES_SHOWN = qs
@@ -491,7 +511,7 @@ def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = N
         state = (("stopped", "■ Trading stopped") if x.get("kill") else ("live", "🔴 LIVE trading") if x.get("live_on")
                  else ("paper", "📝 Paper trading")) if not x.get("down") else ("paper", "Desk starting…")
         if ses.get("can_trade") is False and not x.get("live_on") and not x.get("down"):   # off hours: nothing to start/stop
-            state = ("rest", f"💤 Off hours · trading from {ses.get('unlock_label', '')}")
+            state = ("rest", f"💤 Off hours · trading from {ses.get('unlock_label', '')}".replace("today, ", "today ").replace("tomorrow, ", "tomorrow "))
         px = x.get("spot")
         chg = x.get("chg_pct")
         price = (f'<span class="px">{px:,.2f}</span><span class="{"up" if (chg or 0) >= 0 else "dn"}">{chg:+.2f}%</span>'
