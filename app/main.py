@@ -1933,7 +1933,7 @@ def api_state():
     p = S["provider"]
     m = S["mock"]
     return {
-        "now": t, "feed": p.name, "dry_run": dry(), "day": day_info(t, rules), "instrument": inst.info(),
+        "now": t, "feed": p.name, "dry_run": dry(), "day": day_info(t, rules), "instrument": inst.info(), "session": inst.session(t),
         "dry": {"scenario": m.scenario, "speed": m.clock.speed, "support": m.support,
                 "resistance": m.resistance, "paused": m.clock.frozen is not None} if dry() else None,
         "market_open": is_market_open(t), "levels": day_levels(t),
@@ -2212,6 +2212,11 @@ async def approve(sig_id: str, body: dict = Body(default={})):
 def kill_switch(body: dict = Body(default={})):
     """The UI button toggles it (user, 2026-12-08): on = stop all new trades today, off = start trading again."""
     on = bool(body.get("on", True))
+    # user, 2026-12-11: starting trading only makes sense in market hours (15 min before the open → close); stopping is
+    # always allowed (a safety switch)
+    if not on and not dry() and not inst.session(now())["can_trade"]:
+        ses = inst.session(now())
+        raise HTTPException(409, f"Market closed: trading can be started from {ses['unlock_label']} ({ses['opens_label']} open)")
     # this desk only (user, 2026-12-10: each user has their own desk); config/guardrails.yaml kill_switch stays a global stop
     KILL_FILE.write_text(json.dumps({"on": on}))
     if on and lt.switch().get("on"):

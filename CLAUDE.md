@@ -195,6 +195,15 @@ Home page look (user, 2026-12-11, final): NO pictures and NO music (user removed
 greeting, "Today is your day" line, a carousel of 6 thoughts (`QUOTES` in gateway.py, original lines, each with an emoji picture on a
 gradient; slides by itself every 6 s, dots, pause on hover, swipe on phones; no button needed), a "My promise for today" chip row, then desk cards and the SEBI risk boxes. static/home holds only the user's
 own gitignored files.
+Market-hours controls (user, 2026-12-11): Start/Stop trading and Paper/Live exist only from 15 min before the exchange
+opens until it closes (`inst.session` can_trade / phase open|preopen|closed, PREOPEN_MIN 15: NSE/BSE from 9:00, MCX from
+8:45). Off hours the desk header shows "Off hours · opens … · buttons at …" instead, tabs/home cards drop the stopped/paper
+chip (a LIVE switch is still shown), and /api/kill refuses START off hours (409); STOP is always accepted (safety).
+Home page by phase (`_phase` in gateway.py): closed (night/early morning: QUOTES_REST, weekend: QUOTES_WEEKEND "have a great
+weekend"), mcx (only Natural Gas open: QUOTES_MCX + "Commodity time" + commodity news), preopen ("Get ready" + countdown), open.
+Status card lists each exchange's next open and when Start trading unlocks, with a live countdown. Commodity news = Google
+News RSS headlines for natural gas / gold / silver (user asked, 2026-12-11), refreshed every 30 min by the gateway
+(`news_loop`), stock-tip headlines filtered, READING ONLY: never used by rules or signals (Groww stays the only market data).
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).

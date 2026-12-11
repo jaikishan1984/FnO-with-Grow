@@ -61,13 +61,14 @@
     if (x.down) st.push(x.starting ? "starting…" : "desk off");
     else if (!x.authorized) st.push("Groww not connected");
     // user, 2026-12-11: each desk's trading state: stopped / paper / live
-    if (!x.down) st.push(x.kill ? `<span class="off">■ stopped</span>` : x.live_on ? `<span class="lv">LIVE</span>` : `<span class="tr" style="background:#3a3a3c">paper</span>`);
+    const offh = x.session && x.session.can_trade === false && !x.live_on;   // off hours: no stopped/paper chip, nothing to do
+    if (!x.down && !offh) st.push(x.kill ? `<span class="off">■ stopped</span>` : x.live_on ? `<span class="lv">LIVE</span>` : `<span class="tr" style="background:#3a3a3c">paper</span>`);
     if (x.open) st.push(`<span class="tr">${esc(x.open.side)} ${x.open.pnl_pts >= 0 ? "+" : ""}${fmt(x.open.pnl_pts, d ? 2 : 1)}</span>`);
     else if (x.signal && x.signal.status === "pending") st.push(`<span class="sg">signal</span>`);
     // user, 2026-12-11: open now / off hours by the exchange's own hours (Natural Gas trades till 23:55)
     const ses = x.session || {};
     if (x.account_warn) st.push(`<span class="lv" title="${esc(x.account_warn)}">segment off</span>`);
-    if (!x.down) st.push(ses.open ? `<span class="op">● open</span>` : `<span class="off">off hours</span>`);
+    if (!x.down) st.push(ses.open ? `<span class="op">● open</span>` : ses.phase === "preopen" ? `<span class="op">● opens soon</span>` : `<span class="off">off hours</span>`);
     if (!x.down && x.authorized && !x.open && ses.open) st.push(x.market_open ? "watching" : "after desk hours");
     const pl = x.trades ? `<span class="pl ${x.pnl_inr >= 0 ? "up" : "dn"}">${x.trades} tr · ₹${fmt(x.pnl_inr, 0)}</span>` : "";
     const href = (location.pathname === "/live" ? "/" : here()).replace(/^$/, "/");

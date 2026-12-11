@@ -179,8 +179,10 @@ async def lifespan(_app):
     _kill_leftovers()
     await sync_desks()
     cb = asyncio.create_task(callback_listener() if not server_mode.ON else asyncio.sleep(0))
+    nw = asyncio.create_task(news_loop())
     yield
     cb.cancel()
+    nw.cancel()
     await asyncio.gather(*(d.stop() for d in [*DESKS.values(), *LEGACY.values()] if d))
     PIDS.unlink(missing_ok=True)
 
@@ -395,33 +397,178 @@ QUOTES = [
 ]
 
 
-def _hero(hello: str, name: str, n) -> str:
-    """Apple-style hero: date, greeting, then an auto-sliding carousel of thoughts (one every 6 s, dots, pause on hover)."""
+# Market closed (night, early morning, weekend): rest, learn, prepare.
+QUOTES_REST = [
+    ("🌄", "Early riser", "You're up before the market. That hunger is your edge: pair it with patience, and nothing can stop you.",
+     "#ff9f0a", "#5e5ce6"),
+    ("🌙", "Rest is strategy", "The market is closed, and that's a gift. Rest your mind; a fresh mind reads the chart better tomorrow.",
+     "#5e5ce6", "#0a84ff"),
+    ("📚", "Learn while it's quiet", "Champions train when no one is watching. Read your journal, study one chart, and walk in "
+     "tomorrow sharper.", "#64d2ff", "#5e5ce6"),
+    ("🛡️", "Plan the risk tonight", "F&O is risky. Decide your stop and size now, calmly; that plan protects you in the heat "
+     "of the morning.", "#ff453a", "#bf5af2"),
+    ("🏔️", "Your dream", "Your dream is worth getting up for. Keep climbing, one disciplined day at a time: the top is "
+     "reached by those who don't quit.", "#30d158", "#0a84ff"),
+]
+QUOTES_WEEKEND = [
+    ("🏖️", "Have a great weekend", "Enjoy it fully. Your dream doesn't need you exhausted, it needs you consistent. See you Monday.",
+     "#64d2ff", "#30d158"),
+    ("📚", "Weekend learning", "Look back at the week's trades: what worked, what didn't. One lesson learned now is worth ten trades "
+     "next week.", "#5e5ce6", "#64d2ff"),
+] + QUOTES_REST[1:]
+# NSE/BSE closed, MCX (Natural Gas) open: commodity time.
+QUOTES_MCX = [
+    ("🛢️", "Commodity time", "NSE is done for the day, MCX is alive. Natural gas moves with weather, storage and world demand: "
+     "respect its speed, small size, firm stops.", "#ff9f0a", "#ff453a"),
+    ("🥇", "Gold teaches patience", "Gold has rewarded patient people for centuries. Bring that same patience to every "
+     "trade tonight.", "#ffd60a", "#ff9f0a"),
+    ("🌍", "One world market", "Commodities trade on world news. Stay curious, keep learning, and let your rules, not the "
+     "headlines, decide the trade.", "#64d2ff", "#0a84ff"),
+    ("🚀", "Your future in commodities", "India's commodity market keeps growing. Learn it deeply, and you build a skill "
+     "that can carry your career for life.", "#30d158", "#64d2ff"),
+    ("🌙", "Evening discipline", "Late sessions test focus. If you're tired, stop: the best trade tonight might be no trade.",
+     "#5e5ce6", "#bf5af2"),
+]
+
+# user, 2026-12-11: latest commodity headlines while MCX is the only market open. Display only (reading), never used by the
+# desk's rules or signals. Google News RSS, refreshed every 30 min in the background; nothing about the user is sent.
+NEWS_TOPICS = [("🛢️", "Natural gas", "natural gas prices MCX OR Henry Hub"), ("🥇", "Gold", "gold price India"), ("🥈", "Silver", "silver price India")]
+NEWS: dict = {"at": 0.0, "items": {}}
+TIP_WORDS = ("buy", "sell", "stock to", "stocks to", "(nyse", "(nasdaq", "(otc", "target price", "should you", "invest in")
+
+
+async def news_loop():
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    while True:
+        out = {}
+        try:
+            async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "options-desk/1.0"}, follow_redirects=True) as c:
+                for _, label, q in NEWS_TOPICS:
+                    r = await c.get("https://news.google.com/rss/search", params={"q": f"{q} when:2d", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
+                    rows = []
+                    for it in ET.fromstring(r.content).iter("item"):
+                        title, link = (it.findtext("title") or "").strip(), (it.findtext("link") or "").strip()
+                        src = (it.findtext("source") or "").strip()
+                        if src and title.endswith(" - " + src):
+                            title = title[: -len(src) - 3]
+                        try:
+                            ts = parsedate_to_datetime(it.findtext("pubDate") or "").timestamp()
+                        except (TypeError, ValueError):
+                            ts = 0
+                        if any(w in title.lower() for w in TIP_WORDS):   # stock tips / buy-sell calls are not news
+                            continue
+                        if title and link.startswith("https://"):
+                            rows.append({"title": title, "link": link, "src": src, "ts": ts})
+                    out[label] = sorted(rows, key=lambda x: -x["ts"])[:3]
+            if any(out.values()):
+                NEWS.update(at=time.time(), items=out)
+        except Exception:
+            pass
+        await asyncio.sleep(1800)
+
+
+def _ago(ts: float) -> str:
+    m = int((time.time() - ts) // 60)
+    return "" if not ts else f"{m} min ago" if m < 60 else f"{m // 60} h ago" if m < 1440 else f"{m // 1440} d ago"
+
+
+def _news_html() -> str:
+    cols = []
+    for icon, label, _ in NEWS_TOPICS:
+        rows = NEWS["items"].get(label) or []
+        li = "".join(f'''<a class="nw" href="{escape(x["link"])}" target="_blank" rel="noopener noreferrer">{escape(x["title"])}
+          <span>{escape(x["src"])}{" · " + _ago(x["ts"]) if x["ts"] else ""}</span></a>''' for x in rows) or '<div class="nw none">No fresh headlines right now.</div>'
+        cols.append(f'<div class="ncol"><div class="nh">{icon} {label}</div>{li}</div>')
+    return f'''<h2>🗞️ Commodity news</h2><p class="sub">Latest headlines on natural gas, gold and silver, for reading only: the desk
+never trades on news. From Google News, refreshed every 30 minutes.</p><div class="news">{"".join(cols)}</div>'''
+
+
+def _phase(items: list[dict], n) -> dict:
+    """What the market is doing right now, across this user's desks: open / mcx (commodity only) / preopen / closed."""
+    ses = [(x, x.get("session") or {}) for x in items]
+    opn = [x for x, s in ses if s.get("open")]
+    pre = [(x, s) for x, s in ses if s.get("phase") == "preopen"]
+    nse = [x for x in opn if "MCX" not in ((x.get("session") or {}).get("exchange") or "")]
+    closed = [(x, s) for x, s in ses if not s.get("open")]
+    weekend = bool(ses) and all(s.get("weekend") for _, s in ses if not s.get("open")) and not opn
+    nxt = min((s.get("opens_ts") or 9e18 for _, s in closed), default=None)
+    mode = "open" if nse else "mcx" if opn else "preopen" if pre else "closed"
+    return {"mode": mode, "open": opn, "pre": pre, "closed": closed, "weekend": weekend, "next_ts": nxt}
+
+
+def _status_html(ph: dict) -> str:
+    """The big line under the greeting: what can be done right now."""
+    def opens(lst):   # one line per exchange: opens …, buttons from …
+        seen, out = set(), []
+        for x, s in lst:
+            if s.get("exchange") in seen:
+                continue
+            seen.add(s.get("exchange"))
+            names = ", ".join(escape(y["name"]) for y, t in lst if t.get("exchange") == s.get("exchange"))
+            out.append(f'<li><b>{escape(s.get("exchange") or "")}</b> ({names}) opens <b>{escape(s.get("opens_label") or "")}</b>'
+                       f' · Start trading from {escape(s.get("unlock_label") or "")}</li>')
+        return "".join(out)
+    cd = (f'<div class="cd">Next market opens in <b id="cd" data-t="{ph["next_ts"]:.0f}">…</b></div>' if ph["next_ts"] and ph["next_ts"] < 9e17 else "")
+    if ph["mode"] == "closed":
+        if ph["weekend"]:
+            head, sub, ic = "Markets are closed for the weekend", "Nothing to trade, nothing to start or stop. Have a great weekend and good learning. See you on Monday 👍", "🏖️"
+        else:
+            head, sub, ic = "No desk is open right now", "Nothing to trade, nothing to start or stop yet. Rest, prepare your plan, and come back fresh 👍", "🌙"
+        return f'<section class="status s-closed"><div class="si">{ic}</div><div><h3>{head}</h3><p>{sub}</p><ul>{opens(ph["closed"])}</ul>{cd}</div></section>'
+    if ph["pre"] and ph["mode"] in ("open", "mcx"):   # e.g. 9:00–9:15: MCX open, NSE/BSE about to open
+        rest = dict(ph, mode="preopen", next_ts=min(t.get("opens_ts") or 9e18 for _, t in ph["pre"]))
+        return _status_html(rest) + _status_html(dict(ph, pre=[]))
+    if ph["mode"] == "preopen":
+        names = ", ".join(escape(x["name"]) for x, _ in ph["pre"])
+        s = ph["pre"][0][1]
+        return (f'<section class="status s-pre"><div class="si">⏰</div><div><h3>Get ready: {names} opens at {escape((s.get("opens_label") or "").split(" ", 1)[-1])}</h3>'
+                f'<p>Trading buttons are on now. Open your desk, check Groww is connected, and wait for your setup.</p>{cd}</div></section>')
+    on = ", ".join(f'{escape(x["name"])} (till {escape((x.get("session") or {}).get("closes_label") or "")})' for x in ph["open"])
+    if ph["mode"] == "mcx":
+        return (f'<section class="status s-mcx"><div class="si">🛢️</div><div><h3>Commodity time</h3><p>NSE and BSE are closed for today; '
+                f'<b>{on}</b> is open on MCX. The other desks have nothing to start or stop until they open.</p><ul>{opens(ph["closed"])}</ul></div></section>')
+    return (f'<section class="status s-open"><div class="si">🟢</div><div><h3>Markets open</h3><p><b>{on}</b>. Trade your rules; '
+            f'one trade at a time.</p>{"<ul>" + opens(ph["closed"]) + "</ul>" if ph["closed"] else ""}</div></section>')
+
+
+def _hero(hello: str, name: str, n, ph: dict | None = None) -> str:
+    """Apple-style hero: date, greeting, then an auto-sliding carousel of thoughts (one every 6 s, dots, pause on hover).
+    The thoughts follow the market (user, 2026-12-11): open → trading, MCX only → commodities, closed → rest/learn, weekend."""
     who = f', <span class="nm">{escape(name)}</span>' if name else ""
+    mode = (ph or {}).get("mode", "open")
+    qs = QUOTES_MCX if mode == "mcx" else (QUOTES_WEEKEND if (ph or {}).get("weekend") else QUOTES_REST) if mode == "closed" else QUOTES
+    lead = {"mcx": "Equity desks are done for today, commodities are live. Stay sharp, keep it small, and finish strong.",
+            "closed": ("Markets are resting, so can you. Recharge, learn, and come back hungry on Monday."
+                       if (ph or {}).get("weekend") else "No market is open yet. Use this quiet time to prepare: today can be your day."),
+            }.get(mode, "Today is your day. Trade your rules, respect the risk, and finish the day proud of how you played it.")
+    QUOTES_SHOWN = qs
     slides = "".join(
         f'''<div class="slide" style="--c1:{c1};--c2:{c2}"><div class="art"><span class="orb o1"></span><span class="orb o2"></span>
         <span class="emo">{e}</span></div><div class="qt"><div class="qtag">{escape(t)}</div><blockquote>“{escape(q)}”</blockquote></div></div>'''
-        for e, t, q, c1, c2 in QUOTES)
-    dots = "".join(f'<button type="button" aria-label="Thought {k + 1}"></button>' for k in range(len(QUOTES)))
+        for e, t, q, c1, c2 in QUOTES_SHOWN)
+    dots = "".join(f'<button type="button" aria-label="Thought {k + 1}"></button>' for k in range(len(QUOTES_SHOWN)))
     return f"""<section class="hero">
   <div class="glow g1"></div><div class="glow g2"></div>
   <div class="date">{n:%A, %-d %B %Y · %H:%M} IST</div>
   <h1>{hello}{who}.</h1>
-  <p class="lead">Today is your day. Trade your rules, respect the risk, and finish the day proud of how you played it.</p>
+  <p class="lead">{lead}</p>
   <div class="car" id="car"><div class="track" id="track">{slides}</div>
     <div class="dots" id="dots">{dots}</div><div class="bar"><span id="bar"></span></div></div>
 </section>
 <div class="pledge"><div class="pt">My promise for today</div>
 <div class="tags"><span>✅ Only my tested setups</span><span>🛑 A stop on every trade</span><span>1️⃣ One trade at a time</span>
 <span>⏰ No entries after the last-entry time</span><span>🧘 No revenge trades</span><span>📓 Review every trade</span></div></div>
-<script>(function(){{const N={len(QUOTES)},T=6000,tr=document.getElementById('track'),ds=[...document.querySelectorAll('#dots button')],
-bar=document.getElementById('bar'),car=document.getElementById('car');let i={n.timetuple().tm_yday % len(QUOTES)},t0=Date.now(),held=0,pause=false;
+<script>(function(){{const N={len(QUOTES_SHOWN)},T=6000,tr=document.getElementById('track'),ds=[...document.querySelectorAll('#dots button')],
+bar=document.getElementById('bar'),car=document.getElementById('car');let i={n.timetuple().tm_yday % len(QUOTES_SHOWN)},t0=Date.now(),held=0,pause=false;
 function go(k){{i=(k+N)%N;tr.style.transform='translateX('+(-100*i)+'%)';ds.forEach((d,j)=>d.classList.toggle('on',j===i));t0=Date.now();held=0;}}
 ds.forEach((d,j)=>d.onclick=()=>go(j));car.onmouseenter=()=>{{pause=true;held=Date.now()-t0;}};car.onmouseleave=()=>{{pause=false;t0=Date.now()-held;}};
 let x0=null;car.addEventListener('touchstart',e=>x0=e.touches[0].clientX,{{passive:true}});
 car.addEventListener('touchend',e=>{{if(x0===null)return;const dx=e.changedTouches[0].clientX-x0;if(Math.abs(dx)>40)go(i+(dx<0?1:-1));x0=null;}});
 function tick(){{const el=pause?held:Date.now()-t0;bar.style.width=Math.min(100,el/T*100)+'%';if(!pause&&el>=T)go(i+1);requestAnimationFrame(tick);}}
-tr.style.transition='none';go(i);requestAnimationFrame(()=>{{tr.style.transition='';}});tick();}})();</script>"""
+tr.style.transition='none';go(i);requestAnimationFrame(()=>{{tr.style.transition='';}});tick();
+window.addEventListener('DOMContentLoaded',()=>{{const cd=document.getElementById('cd');if(cd){{const f=()=>{{let s=Math.max(0,Math.round(+cd.dataset.t-Date.now()/1000));if(!s){{location.reload();return;}}
+const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);cd.textContent=(d?d+'d ':'')+(d||h?h+'h ':'')+m+'m '+(d?'':String(s%60).padStart(2,'0')+'s');}};f();setInterval(f,1000);}}}});}})();</script>"""
 
 
 def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = None, err: str = "") -> HTMLResponse:
@@ -430,7 +577,9 @@ def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = N
     from datetime import datetime
     from .indicators import IST
     n = datetime.now(IST)
-    hello = "Good morning" if n.hour < 12 else "Good afternoon" if n.hour < 17 else "Good evening"
+    hello = ("Still up" if n.hour < 4 else "Good morning, early riser" if n.hour < 7 else "Good morning" if n.hour < 12
+             else "Good afternoon" if n.hour < 17 else "Good evening")
+    ph = _phase(items, n)
     name = (who or {}).get("name") or ""
     name = "" if name in ("local", "None") else name
     cards = []
@@ -440,6 +589,8 @@ def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = N
         tick = (x["key"] in chosen) if chosen else is_open   # first visit of the day: the markets open now are ticked
         state = (("stopped", "■ Trading stopped") if x.get("kill") else ("live", "🔴 LIVE trading") if x.get("live_on")
                  else ("paper", "📝 Paper trading")) if not x.get("down") else ("paper", "Desk starting…")
+        if ses.get("can_trade") is False and not x.get("live_on") and not x.get("down"):   # off hours: nothing to start/stop
+            state = ("rest", f"💤 Off hours · trading from {ses.get('unlock_label', '')}")
         px = x.get("spot")
         chg = x.get("chg_pct")
         price = (f'<span class="px">{px:,.2f}</span><span class="{"up" if (chg or 0) >= 0 else "dn"}">{chg:+.2f}%</span>'
@@ -450,7 +601,7 @@ def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = N
           <input type="checkbox" name="d" value="{x['key']}" {'checked' if tick else ''}>
           <span class="tick">✓</span>
           <div class="nm">{escape(x['name'])}</div><div class="price">{price}</div>
-          <div class="mk {'open' if is_open else 'off'}">{'🟢 Open now' if is_open else '⚫ Off hours'}</div>
+          <div class="mk {'open' if is_open else 'off'}">{'🟢 Open now' if is_open else '⏰ Opens soon' if ses.get('phase') == 'preopen' else '⚫ Off hours'}</div>
           <div class="hr">{escape(ses.get('exchange') or '')} · {escape(ses.get('hours') or '')}</div>
           {'' if is_open else f'<div class="hr">{escape((ses.get("status") or "").replace("Off hours · not available to trade now · ", ""))}</div>'}
           <div class="ds {state[0]}">{escape(state[1])}</div>{warn}</label>""")
@@ -514,14 +665,28 @@ background:linear-gradient(90deg,#0a84ff,#30d158)}} .go:hover{{filter:brightness
 .box p,.box li{{color:#c7c7cc;font-size:14px}} .box ul{{margin:0;padding-left:18px}} .box li{{margin:4px 0}}
 .src{{font-size:11px;color:#8e8e93}} .foot{{text-align:center;color:#636366;font-size:12px;margin-top:22px}}
 .foot a{{color:#8e8e93}}
+.status{{display:flex;gap:18px;align-items:flex-start;margin:18px 0 0;padding:20px 24px;border-radius:24px;border:1px solid #2c2c2e;background:#141416}}
+.status .si{{font-size:44px;line-height:1}} .status h3{{margin:2px 0 4px;font-size:22px;letter-spacing:-.02em}}
+.status p{{margin:0;color:#c7c7cc}} .status ul{{margin:10px 0 0;padding-left:18px;color:#c7c7cc;font-size:14px}} .status li{{margin:3px 0}}
+.s-closed{{background:linear-gradient(135deg,#17172b,#101014)}} .s-mcx{{background:linear-gradient(135deg,#2b1d0c,#141010);border-color:#5a3d12}}
+.s-pre{{background:linear-gradient(135deg,#2b260c,#121210);border-color:#6b5a12}} .s-open{{background:linear-gradient(135deg,#0d2416,#101211);border-color:#1f5a33}}
+.cd{{margin-top:10px;font-size:15px;color:#d1d1d6}} .cd b{{font-variant-numeric:tabular-nums;color:#ffd60a;font-size:18px}}
+.ds.rest{{background:#2c2c2e;color:#aeaeb2}}
+.news{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}} .ncol{{background:#1c1c1e;border:1px solid #2c2c2e;border-radius:20px;padding:14px 16px}}
+.nh{{font-weight:700;font-size:16px;margin-bottom:6px}} .nw{{display:block;color:#f5f5f7;text-decoration:none;font-size:14px;line-height:1.35;
+padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span{{display:block;color:#8e8e93;font-size:12px;margin-top:2px}}
+.nw.none{{color:#8e8e93}}
+@media(max-width:720px){{.news{{grid-template-columns:1fr}}}}
 @media(max-width:720px){{.hero{{padding:30px 20px 24px}}.slide{{grid-template-columns:1fr;gap:16px;padding:18px 18px 40px}}.art{{height:130px}}.risk{{grid-template-columns:1fr}}}}
 </style></head><body><div class="wrap">
-{_hero(hello, name, n)}
+{_hero(hello, name, n, ph)}
+{_status_html(ph)}
 <h2>Which desks do you want to trade today?</h2>
 <p class="sub">Tick one or more. Only these show on screen; change it any time with the 🏠 Choose desks button.</p>
 {f'<div class="err">{escape(err)}</div>' if err else ''}
 <form method="post" action="/home"><div class="grid">{''.join(cards)}</div>
 <button class="go">Open selected desks →</button></form>
+{_news_html() if ph["mode"] == "mcx" else ""}
 <section class="risk">
   <div class="box"><h3>⚠️ F&amp;O is high risk: SEBI's own numbers</h3>
   <div class="stat"><div><b>87.7%</b><span>of individual F&amp;O traders lost money in FY 2025–26</span></div>

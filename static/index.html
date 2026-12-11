@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nifty Options Desk</title>
-<script src="/static/inst.js?v=20261211h"></script>
+<script src="/static/inst.js?v=20261211i"></script>
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   /* Apple-style dark: system font, system colours, soft rounded surfaces */
@@ -30,6 +30,9 @@
   .modes .on.paper { background:#0a84ff; color:#fff; } .modes .on.live { background:#ff453a; color:#fff; }
   .modes .warn { background:#ff9f0a; color:#000; }
   .stopnote { font-size:13px; color:#ff6961; font-weight:600; }
+  .offnote { display:flex; align-items:center; gap:10px; padding:8px 14px; border-radius:999px; background:#1c1c1e;
+    border:1px solid #3a3a3c; font-size:13px; color:#d1d1d6; }
+  .offnote b { color:#ff9f0a; } .offnote .mood { font-size:18px; }
   .livechip { font-size:13px; font-weight:600; padding:7px 14px; border-radius:999px; border:1.5px solid #ff9f0a; color:#ff9f0a; text-decoration:none; white-space:nowrap; }
   .livechip.off { border-color:#636366; color:#d1d1d6; }
   .livechip.on { background:#ff453a; color:#fff; } .livechip.warn { background:#ff9f0a; color:#000; }
@@ -269,6 +272,7 @@
         <a id="livechip" href="/live" title="Real orders on your Groww account (opens the Live checklist)">⚡ Live trading</a>
       </div>
       <span class="stopnote" id="stopnote" hidden>Trading stopped: no paper or live trades</span>
+      <span class="offnote" id="offnote" hidden></span>
     </div>
     <span class="who" id="who"></span>
   </header>
@@ -335,6 +339,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261211g"></script>
+<script src="/static/app.js?v=20261211i"></script>
 </body>
 </html>

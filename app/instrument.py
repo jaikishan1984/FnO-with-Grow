@@ -57,6 +57,9 @@ def _ampm(s: str) -> str:
     return f"{(h - 1) % 12 + 1}:{m:02d} {'AM' if h < 12 else 'PM'}"
 
 
+PREOPEN_MIN = 15
+
+
 def session(t: float) -> dict:
     """User, 2026-12-11: the exchange's trading hours and whether the instrument can be traded right now."""
     from datetime import timedelta
@@ -66,19 +69,29 @@ def session(t: float) -> dict:
     close = EXCH["expiry_close"] if exp_day else EXCH["close"]
     now = (n.hour, n.minute)
     is_open = n.weekday() < 5 and hm(EXCH["open"]) <= now < hm(close)
+    oh, om = hm(EXCH["open"])
+    d = n.date() + timedelta(days=0 if n.weekday() < 5 and now < (oh, om) else 1)
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    nxt = datetime(d.year, d.month, d.day, oh, om, tzinfo=IST)          # the next opening (today, tomorrow or Monday)
+    # user, 2026-12-11: Start/Stop/Paper/Live only from PREOPEN_MIN before the open until the close; off hours = nothing to do
+    pre = not is_open and 0 < (nxt - n).total_seconds() <= PREOPEN_MIN * 60
+    when = "today" if d == n.date() else "tomorrow" if d == n.date() + timedelta(days=1) else d.strftime("%a %-d %b")
     if is_open:
         status = f"Open now · closes {_ampm(close)}" + (" today (expiry day)" if exp_day else "")
+    elif pre:
+        status = f"Opens in {-int(-(nxt - n).total_seconds() // 60)} min ({_ampm(EXCH['open'])}) · get ready"
     else:
-        d = n.date() + timedelta(days=0 if n.weekday() < 5 and now < hm(EXCH["open"]) else 1)
-        while d.weekday() >= 5:
-            d += timedelta(days=1)
-        when = "today" if d == n.date() else "tomorrow" if d == n.date() + timedelta(days=1) else d.strftime("%a %-d %b")
         status = f"Off hours · not available to trade now · opens {when} {_ampm(EXCH['open'])}"
+    unlock = nxt - timedelta(minutes=PREOPEN_MIN)
     hours = f"{_ampm(EXCH['open'])} – {_ampm(EXCH['close'])}"
     note = EXCH.get("note") or (f"an index contract stops at {_ampm(EXCH['expiry_close'])} on its expiry day" if EXCH.get("expiry_close") else "")
     desk = f"entries {_ampm(HOURS['first_entry'])} – {_ampm(HOURS['last_entry'])}, every trade closed by {_ampm(HOURS['square_off'])}"
     return {"open": is_open, "exchange": EXCH["label"], "hours": hours, "note": note, "status": status, "desk": desk,
-            "expiry_day": exp_day, "holidays_checked": False}
+            "expiry_day": exp_day, "holidays_checked": False, "can_trade": is_open or pre,
+            "phase": "open" if is_open else "preopen" if pre else "closed", "opens_ts": nxt.timestamp(),
+            "opens_label": f"{when} {_ampm(EXCH['open'])}", "unlock_label": _ampm(unlock.strftime("%H:%M")),
+            "closes_label": _ampm(close), "weekend": (d - n.date()).days > 1 or n.weekday() >= 5}
 
 
 def plus(s: str, minutes: int) -> str:

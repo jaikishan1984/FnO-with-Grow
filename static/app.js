@@ -218,6 +218,12 @@ async function refresh() {
   $("killBtn").textContent = killed ? "▶ Start trading" : "■ Stop trading";
   $("killBtn").className = killed ? "resume" : "danger";
   $("modes").hidden = killed; $("stopnote").hidden = !killed;
+  // user, 2026-12-11: off market hours there is nothing to start or stop: show when it opens instead (controls from 15 min before)
+  const ses = S.session || {}, off = !S.dry_run && ses.can_trade === false;
+  $("killBtn").hidden = off; if (off) { $("modes").hidden = true; $("stopnote").hidden = true; }
+  $("offnote").hidden = !off;
+  if (off) $("offnote").innerHTML = `<span class="mood">${ses.weekend ? "🏖️" : "🌙"}</span><span><b>Off hours</b> · market opens ${ses.opens_label}`
+    + ` · trading buttons appear at ${ses.unlock_label}${ses.weekend ? " · have a great weekend 👍" : " · see you then 👍"}</span>`;
   renderPractice(); renderAction(); renderStrength(); renderScore(); renderDay(); renderGlitches(); renderDetails();
   return true;
 }
