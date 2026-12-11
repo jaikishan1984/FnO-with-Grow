@@ -187,15 +187,14 @@ Trading controls (user, 2026-12-11): header = [■ Stop trading / ▶ Start trad
 (/api/kill); open trades still managed to their exit. Start trading resumes in Paper. Paper = POST /api/mode {mode:paper}
 (Live off); Live only via the /live checklist (7 checks). Tabs show stopped / paper / LIVE per desk.
 Home page (user, 2026-12-11): gateway `/` without ?i= ALWAYS renders the home page (never a desk): greeting by name and time
-of day, bull & bear SVG art, discipline tags, SEBI F&O loss facts (FY26 87.7% lost, ₹91,685 cr, ≈₹1.17 lakh avg; FY25 91%),
+of day, thought of the day, discipline tags, SEBI F&O loss facts (FY26 87.7% lost, ₹91,685 cr, ≈₹1.17 lakh avg; FY25 91%),
 desk cards with checkboxes (first visit of the day ticks the markets open now; /home is the same page) → POST /home saves
 per user per day in data/desk_select.json → /?i=<first>. Tabs (inst.js) show only the chosen desks
 (+ the one open) and a big 🏠 Choose desks button. Unchosen desks are only hidden: they keep running/trading.
-Home media (user, 2026-12-11): files in static/home are COMMITTED (user wants Arpit to get them): only free-licensed, sources in CREDITS.txt:
-bull/bear .png/.jpg/.webp replace the drawn SVGs; theme.mp3/.m4a/.ogg = looping background music (volume 0.25) with a
-🔊/🔇 button (localStorage deskMusic). No file → a short original WebAudio tone. Browsers allow sound only after the first
-click/key, so it starts then. Served by gateway /home-media/<bull|bear|theme>.<ext> (logged in). Claude doesn't commit
-copyrighted media (e.g. the Scam 1993 theme, random Google images): the repo is public.
+Home page look (user, 2026-12-11, final): NO pictures and NO music (user removed them). Text-only Apple-style hero: date,
+greeting, "Today is your day" line, a thought of the day (`QUOTES` in gateway.py, original lines, rotates by date, "Another
+thought ↻"), a "My promise for today" chip row, then desk cards and the SEBI risk boxes. static/home holds only the user's
+own gitignored files.
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).
