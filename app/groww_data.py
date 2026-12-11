@@ -28,12 +28,18 @@ from datetime import date, datetime, timedelta
 from .indicators import IST
 
 TF_SECONDS = {"5m": 300, "15m": 900}
+
+
+def _close() -> tuple[int, int]:
+    from . import instrument as inst
+    return inst.CLOSE
 MONTH_CODE = {1: "1", 2: "2", 3: "3", 4: "4", 5: "5", 6: "6", 7: "7", 8: "8", 9: "9", 10: "O", 11: "N", 12: "D"}
 
 
 def is_market_open(ts: float) -> bool:
+    from . import instrument as inst  # NSE/BSE 9:15–15:30; Natural Gas (MCX) 9:00–23:55 (config/instruments.yaml hours)
     n = datetime.fromtimestamp(ts, IST)
-    return n.weekday() < 5 and (9, 15) <= (n.hour, n.minute) < (15, 30)
+    return n.weekday() < 5 and inst.OPEN <= (n.hour, n.minute) < inst.CLOSE
 
 
 def trading_symbol(expiry: date, strike: int, side: str) -> str:
@@ -68,7 +74,7 @@ def parse_candles(raw) -> list[dict]:
             t = dt.timestamp()
         t = int(t / 1000) if t > 1e12 else int(t)
         hm = datetime.fromtimestamp(t, IST)
-        if (hm.hour, hm.minute) >= (15, 30) or None in (o, h, l, c):
+        if (hm.hour, hm.minute) >= _close() or None in (o, h, l, c):
             continue
         out.append({"t": t, "o": float(o), "h": float(h), "l": float(l), "c": float(c), "v": v})
     return sorted(out, key=lambda b: b["t"])

@@ -163,6 +163,12 @@ evening session not watched). Pages carry ?i=<KEY> (static/inst.js patches fetch
 Referer, then NIFTY); desks rewrite "NIFTY" in served text to their name and add ?i= to links. Tabs on every page from
 gateway /api/overview (desk /api/brief). Dry run: NIFTY tab only. New instrument desks start with Live OFF; live orders
 use their exchange/segment (BSE FNO, MCX COMMODITY) and are untested on Groww.
+Natural Gas hours (user, 2026-12-11, option A full MCX day): `hours:` in instruments.yaml (NSE/BSE keep NIFTY's defaults in
+`inst.HOURS`). NATURALGAS: market 9:00–23:55 (MCX winter; summer close 23:30 from ~mid-March: edit `close`), day range
+9:00–9:30, entries 10:00–22:30, square-off 23:00 (counted + live), watched 22:31–23:30 closed 23:45, first-hour tile 9:00–10:00
+then hourly tiles to 23:55, day verdict/archive at the close. `inst.rules/guard` rewrite session, setup `until`, exits,
+orb_minutes, choppy_day, day_bias, square_off_at; is_market_open, candle cutoff, gaps, expiry time and UI labels
+(`S.instrument.hours`, `/api/trades` hours) follow it.
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).

@@ -62,7 +62,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const counts = (t) => t.counted ? `${plural(t.counted, "counted trade")} · ${t.wins} won · ${t.losses} lost` : "no counted trades";
 
 function day(x) {
-  const extra = x.watched ? `${x.watched} watched after 14:30` : "";
+  const extra = x.watched ? `${x.watched} watched after the last entry` : "";
   return `<a class="day" href="/trades?date=${esc(x.date)}">
     <div class="dd"><small>${esc(x.weekday)}</small><b>${Number(x.date.slice(8))}</b></div>
     <div class="mid"><div class="v">${esc(x.verdict || "Day verdict not available")}</div>

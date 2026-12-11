@@ -100,7 +100,7 @@
   <div class="dayline" id="dayline" style="display:none"></div>
   <div class="hrs" id="hrs"></div>
   <div class="seg" id="seg">
-    <button data-k="all" class="on">All</button><button data-k="taken">Counted</button><button data-k="watched">Watched after 14:30</button>
+    <button data-k="all" class="on">All</button><button data-k="taken">Counted</button><button data-k="watched">Watched after last entry</button>
   </div>
   <div class="tl" id="list"></div>
   <details id="skipped" style="display:none"><summary>Setups the rules saw but didn't trade</summary><div id="skippedList"></div></details>
@@ -113,7 +113,8 @@ const inr = (n, sign) => (n == null ? "—" : (sign && n > 0 ? "+" : "") + (n < 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
 const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
-const KIND = { taken: "Counted", watched: "Watched after 14:30 · not counted", missed: "Missed · desk off" };
+const H = () => (D && D.hours) || { open: "9:15", close: "15:30", last_entry: "14:30", first_hour_end: "10:30", observe_square_off: "15:29" };
+const KIND = { taken: "Counted", get watched() { return `Watched after ${H().last_entry} · not counted`; }, missed: "Missed · desk off" };
 const hm = (s) => new Date((s + IST) * 1000).toISOString().slice(11, 16);
 let D = null, filter = "all";
 // History (user, 2026-12-10): /trades?date=YYYY-MM-DD shows an archived day, read only
@@ -185,16 +186,16 @@ function card(r) {
 function render() {
   if (!D) return;
   $("at").textContent = DAY ? "archived" : "updated " + D.at;
-  $("date").textContent = `${D.date} · from 9:15, oldest first`;
-  $("hrs").innerHTML = DAY ? [D.first_hour && { from: "9:15", to: "10:30", verdict: D.first_hour.verdict }, ...(D.hours || [])]
+  $("date").textContent = `${D.date} · from ${H().open}, oldest first`;
+  $("hrs").innerHTML = DAY ? [D.first_hour && { from: H().open, to: H().first_hour_end, verdict: D.first_hour.verdict }, ...(D.hours || [])]
     .filter((h) => h && h.verdict).map((h) => `<div class="hr">${esc(h.from)}–${esc(h.to)}<b>${esc(h.verdict)}</b></div>`).join("") : "";
   const T = D.totals;
   const st = (k, n, x, note) => `<div class="st"><small><i class="dot k-${k}"></i>${n}</small><b class="${cls(x.net_after)}">${inr(x.net_after, true)}</b>
     <span>${x.trades} trade${x.trades === 1 ? "" : "s"} · ${x.wins} won · ${x.losses} lost${x.open ? " · " + x.open + " open" : ""} · ${note}</span></div>`;
-  $("sum").innerHTML = st("taken", "Counted", T.taken, "after charges") + st("watched", "Watched after 14:30", T.watched, "not counted, closed by 15:29");
+  $("sum").innerHTML = st("taken", "Counted", T.taken, "after charges") + st("watched", `Watched after ${H().last_entry}`, T.watched, `not counted, closed by ${H().observe_square_off}`);
   const V = D.day_verdict;
   $("dayline").style.display = V ? "" : "none";
-  if (V) $("dayline").innerHTML = `<b>${esc(V.verdict)}</b> · ${bold(V.reason)}${V.final ? "" : " · final at 15:30"}`;
+  if (V) $("dayline").innerHTML = `<b>${esc(V.verdict)}</b> · ${bold(V.reason)}${V.final ? "" : ` · final at ${H().close}`}`;
   // user, 2026-12-10: nothing called "missed" (older archived days may still hold some: they are left out)
   const rows = D.rows.filter((r) => r.kind !== "missed" && (filter === "all" || r.kind === filter));   // ascending: 9:15 first
   const html = rows.length ? rows.map(card).join("") : `<div class="empty">${D.rows.length ? "No trades of this kind " + (DAY ? "that day." : "today.") : DAY ? "No trades that day." : "No trades yet today. They appear here as the rules find them."}</div>`;

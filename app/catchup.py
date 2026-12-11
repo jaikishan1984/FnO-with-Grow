@@ -16,6 +16,7 @@ import copy
 from datetime import datetime
 
 from .groww_data import TF_SECONDS, _bs, parse_candles, trading_symbol
+from . import instrument as inst
 from .indicators import IST, ist_date
 from .rules import Engine
 from .trading import Desk, moves
@@ -45,7 +46,7 @@ async def _fetch(call_tool, sym: str, day: str, now: float) -> dict[int, dict]:
 def _chain_at(chain_now: dict, spot: float, t: float, hist: dict[str, dict[int, dict]], bar_t: int) -> dict:
     """The latest chain with this candle's spot, this candle's option closes and re-derived greeks."""
     ch = copy.deepcopy(chain_now)
-    exp = datetime.fromisoformat(ch["expiry"]).replace(hour=15, minute=30, tzinfo=IST).timestamp()
+    exp = datetime.fromisoformat(ch["expiry"]).replace(hour=inst.CLOSE[0], minute=inst.CLOSE[1], tzinfo=IST).timestamp()
     yrs = max(exp - t, 300) / (365 * 86400)
     ch.update(spot=spot, atm=None, asof=t)
     with_iv = [(r["strike"], r[sd]["iv"]) for r in ch["rows"] for sd in ("CE", "PE") if r[sd].get("iv")]
@@ -179,6 +180,6 @@ def summarize(desk: Desk, now: float, live_since: float | None) -> dict:
                 "losses": sum(p["status"] == "closed" and p["pnl_inr"] <= 0 for p in ps),
                 "gross_inr": gross, "charges_inr": cost, "net_inr": gross - cost}
     missed = [p for p in pos if is_missed(p["opened"])]
-    return {"ready": True, "from": "09:15", "until": _hm(now), "live_since": _hm(live_since) if live_since else None,
+    return {"ready": True, "from": inst.HOURS["open"], "until": _hm(now), "live_since": _hm(live_since) if live_since else None,
             "all_day": block(pos), "missed": block(missed), "observed": block(obs), "trades": trades, "not_taken": not_taken,
             "assumptions": ASSUMPTIONS}

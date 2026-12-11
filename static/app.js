@@ -136,7 +136,9 @@ function chargesTable(T) {
     ${line("<b>Net after charges</b>", (x) => `<b class="${x.net_after >= 0 ? "pos" : "neg"}">${inr(x.net_after, true)}</b>`, "sum")}
   </table><div class="faint" style="margin-top:6px">Charges are estimates from config/charges.yaml (₹20/order brokerage, STT 0.1% on sell, NSE 0.03503%, SEBI, IPFT, stamp 0.003% on buy, GST 18%). Check one Groww contract note and edit the file if they differ. Open trades are priced as if sold now.</div></details>`;
 }
-const KIND = { taken: ["Counted", "b-taken"], missed: ["Missed · desk off", "b-missed"], watched: ["Watched after 14:30 · not counted", "b-watched"] };
+// user, 2026-12-11: each instrument's own hours (Natural Gas 9:00–23:55, last entry 22:30); NIFTY's are the defaults
+const H = () => (S && S.instrument && S.instrument.hours) || { open: "9:15", close: "15:30", last_entry: "14:30", opening_end: "9:30", first_hour_end: "10:30", observe_square_off: "15:29" };
+const KIND = { taken: ["Counted", "b-taken"], missed: ["Missed · desk off", "b-missed"], get watched() { return [`Watched after ${H().last_entry} · not counted`, "b-watched"]; } };
 function renderGlitches() {
   const G = S.glitches || [];
   const open = G.filter((g) => g.open).length;
@@ -153,8 +155,8 @@ function renderDay() {   // page 1 shows only the counts; the full trade cards l
   if (!T) return;
   const c = (dot, n, x) => x.trades ? `<em><i class="dot k-${dot}"></i> ${n} ${x.trades} · ${x.wins}✓ ${x.losses}✗ · <b class="${x.net > 0 ? "pos" : x.net < 0 ? "neg" : ""}">${inr(x.net, true)}</b></em>` : "";
   const live = T.rows.some((r) => r.status === "open");
-  setHTML("day", (c("taken", "Counted", T.taken) + c("watched", "Watched after 14:30", T.watched)
-    + (live ? `<em style="color:#64aaff">● a trade is running</em>` : "")) || `<em>No trades yet today${S.market_open ? "" : " · waiting for the market to open at 9:15"}</em>`);
+  setHTML("day", (c("taken", "Counted", T.taken) + c("watched", `Watched after ${H().last_entry}`, T.watched)
+    + (live ? `<em style="color:#64aaff">● a trade is running</em>` : "")) || `<em>No trades yet today${S.market_open ? "" : ` · waiting for the market to open at ${H().open}`}</em>`);
 }
 
 
@@ -254,9 +256,9 @@ function renderTiles() {
   const out = [];
   const o = S.opening;
   if (o) {
-    const v = o.verdict ? esc(o.verdict.replace(" · no clear side", "")) : "⏳ at 9:30";
+    const v = o.verdict ? esc(o.verdict.replace(" · no clear side", "")) : `⏳ at ${H().opening_end}`;
     const side = !o.verdict ? "" : o.side === "CE" ? "→ <b>CALL side leads</b>" : o.side === "PE" ? "→ <b>PUT side leads</b>" : "→ <b>no clear side</b>";
-    out.push(tile(kindOf(o.verdict), `9:15 – 9:30${o.done ? "" : " · live"}`, v,
+    out.push(tile(kindOf(o.verdict), `${H().open} – ${H().opening_end}${o.done ? "" : " · live"}`, v,
       `<div class="why">NIFTY ${o.move >= 0 ? "rose" : "fell"} <b>${Math.abs(o.move).toFixed(0)} pts</b> in a <b>${o.range.toFixed(0)}-pt</b> swing.
        ${o.verdict ? `Indicators: <b>${o.ce}</b> of ${o.total} for CALL, <b>${o.pe}</b> for PUT ${side}` : ""}</div>`));
   }
@@ -264,7 +266,7 @@ function renderTiles() {
   const h = S.first_hour;
   if (h) {
     // user, 2026-12-10: observe 9:15–9:45, then a running "so far" verdict (9:15 → now), final at 10:30
-    const head = `9:15 – ${esc(h.at)}${h.done ? "" : h.live_verdict ? ` · so far till ${esc(h.upto)}` : " · observing"}`;
+    const head = `${H().open} – ${esc(h.at)}${h.done ? "" : h.live_verdict ? ` · so far till ${esc(h.upto)}` : " · observing"}`;
     out.push(tile(h.done ? kindOf(h.verdict) : h.live_verdict ? kindOf(h.live_verdict) : "wait", head,
       h.verdict ? esc(h.verdict.replace(" DAY", "").replace(" (CALL side)", "").replace(" (PUT side)", ""))
         : h.live_verdict ? esc(h.live_verdict) : `👀 Observing`,
@@ -285,18 +287,18 @@ function renderTiles() {
     out.push(tile(obs ? "wait" : x.kind, head, obs ? "👀 Observing" : esc(x.verdict) + (x.done ? "" : " so far"), body));
   }
   out.push(`<div class="legend">How each hour is judged: how much of its up-and-down swing NIFTY actually kept.
-    <b>TRENDY</b> ≥ 35% · <b>NEUTRAL</b> 20–35% · <b>CHOPPY</b> &lt; 20% (9:15–10:30: choppy &lt; 35%, the tested rule).</div>`);
-  setHTML("tiles", out.join("") || `<div class="faint" style="grid-column:1/-1">⏳ No hours yet today: the first tile appears at 9:15 and gets its verdict at 9:30; each later hour is watched for 15 minutes, then judged as it goes.</div>`);
+    <b>TRENDY</b> ≥ 35% · <b>NEUTRAL</b> 20–35% · <b>CHOPPY</b> &lt; 20% (${H().open}–${H().first_hour_end}: choppy &lt; 35%, the tested rule).</div>`);
+  setHTML("tiles", out.join("") || `<div class="faint" style="grid-column:1/-1">⏳ No hours yet today: the first tile appears at ${H().open} and gets its verdict at ${H().opening_end}; each later hour is watched for 15 minutes, then judged as it goes.</div>`);
 }
 
 // user, 2026-12-09: conclude the day: how was the day, the trades, and 2–3 pointers (final at 15:30)
 function renderDayVerdict() {
   const D = S.day_verdict;
-  if (!D) { setHTML("dayv", `<div class="faint">⏳ Waiting for today's candles (from 9:15)…</div>`); return; }
+  if (!D) { setHTML("dayv", `<div class="faint">⏳ Waiting for today's candles (from ${H().open})…</div>`); return; }
   const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
   const li = (xs) => `<ul>${xs.map((x) => `<li>${bold(x)}</li>`).join("")}</ul>`;
   $("dayv").className = "dayv k-" + D.kind;
-  setHTML("dayv", `<h3><span>${D.final ? "Day summary · final" : "Day so far"}</span><span>${D.final ? "9:15 – 15:30" : "9:15 – " + esc(D.at) + " · final at 15:30"}</span></h3>
+  setHTML("dayv", `<h3><span>${D.final ? "Day summary · final" : "Day so far"}</span><span>${D.final ? `${H().open} – ${H().close}` : `${H().open} – ` + esc(D.at) + ` · final at ${H().close}`}</span></h3>
     <div class="dv">${esc(D.verdict)}</div><div class="why">${bold(D.reason)}</div>
     <div class="sec">How the day went</div>${li(D.story)}
     <div class="sec">Trades</div>${li(D.trades)}
@@ -306,7 +308,7 @@ function renderDayVerdict() {
 // user, 2026-12-09: the premium pulse is the main live box, 9:15–15:30, refreshed every 2 s, kept apart from the verdict tiles
 function renderPulse() {
   const P = S.pulse;
-  if (!P) { $("pulse").className = "pulse"; setHTML("pulse", `<div class="faint">⏳ Waiting for live premiums (9:15–15:30)…</div>`); return; }
+  if (!P) { $("pulse").className = "pulse"; setHTML("pulse", `<div class="faint">⏳ Waiting for live premiums (${H().open}–${H().close})…</div>`); return; }
   $("pulse").className = "pulse p-" + P.tone;
   const sg = (x) => x == null ? `<span class="faint">—</span>` : `<b class="${x > 0 ? "pos" : x < 0 ? "neg" : ""}">${x > 0 ? "+" : ""}${x}</b>`;
   const cls = { ce: "c-ce", pe: "c-pe", stuck: "c-stuck", mixed: "c-mixed" };
@@ -320,7 +322,7 @@ function renderPulse() {
     <div class="pv2">${esc(P.verdict)}</div>
     <div class="pcells">${cells}</div>
     <div class="sides">${side("CALL", "pos", P.strikes && P.strikes.ce)}${side("PUT", "neg", P.strikes && P.strikes.pe)}</div>
-    <div class="foot">Prices every 2 s, 9:15–15:30. A timeframe changes its verdict only after the new reading holds (1 min: 10 s, 5 min: 20 s, 15 min: 40 s). ALL GREEN / ALL RED only when all three agree. Info only: not backtested yet.</div>`);
+    <div class="foot">Prices every 2 s, ${H().open}–${H().close}. A timeframe changes its verdict only after the new reading holds (1 min: 10 s, 5 min: 20 s, 15 min: 40 s). ALL GREEN / ALL RED only when all three agree. Info only: not backtested yet.</div>`);
 }
 
 

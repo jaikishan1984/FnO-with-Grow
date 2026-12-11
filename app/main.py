@@ -165,7 +165,7 @@ async def tick() -> None:
     if not dry() and c5:
         if not S.get("backfilled"):
             S["backfilled"] = backfill(t)  # past days with no archive yet (e.g. the desk was off at midnight)
-        if (datetime.fromtimestamp(t, IST).time() >= dtime(15, 30) and not S.get("archived")
+        if (datetime.fromtimestamp(t, IST).time() >= dtime(*inst.CLOSE) and not S.get("archived")
                 and (S.get("catchup") or {}).get("ready")):
             S["archived"] = archive_day(t)  # today's journal goes to History at 15:30 (rewritten at midnight)
     if S["rules_errors"] or not c5:
@@ -339,7 +339,7 @@ def day_over(t: float) -> bool:
     if dry():
         return bool(S["dry_done"])
     n = datetime.fromtimestamp(t, IST)
-    return n.weekday() < 5 and (n.hour, n.minute) >= (15, 30) and bool(S["desk"].today_positions(t) or S["desk"].signals)
+    return n.weekday() < 5 and (n.hour, n.minute) >= inst.CLOSE and bool(S["desk"].today_positions(t) or S["desk"].signals)
 
 
 def charges(p: dict) -> float:
@@ -1083,7 +1083,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"],
                 "watching": next_entry_box(t, rules, guard, in_trade=False)}
     if live and not is_market_open(t):
-        return {"tone": "idle", "title": "Market closed", "lines": [f"NSE opens 9:15 on the next trading day; entries {rules.get('session', {}).get('no_entry_before', '09:35')}–{rules.get('session', {}).get('no_entry_after', '14:30')}, every open trade closed at {guard.get('square_off_at', '15:00')} (9:15–9:30 is watching only).",
+        return {"tone": "idle", "title": "Market closed", "lines": [f"{inst.I['exchange']} opens {OPEN_L} on the next trading day; entries {rules.get('session', {}).get('no_entry_before', '09:35')}–{rules.get('session', {}).get('no_entry_after', '14:30')}, every open trade closed at {guard.get('square_off_at', '15:00')} ({OPEN_L}–{inst.label(inst.plus(inst.HOURS['open'], 15))} is watching only).",
                 "The day's trades and report stay below."]}
     friendly = {"max trades": "You've taken today's maximum number of trades.", "loss limit": "Daily loss limit reached: stop for today.",
                 "profit target": "Daily profit target reached: well done, stop for today.", "kill switch": "You pressed “Stop trading today”. Click “Start trading again” (top right) to resume."}
@@ -1097,7 +1097,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
     if hm < bh:
         w = watch_view(t, rules, guard)
         now_s = (f"Right now: CALL {w['ce']}/{w['total']} · PUT {w['pe']}/{w['total']} indicators" if w else "Waiting for the first candles…")
-        return {"tone": "wait", "title": f"👀 Watching mode 9:15–{bh[0]}:{bh[1]:02d}: collecting data, no signals",
+        return {"tone": "wait", "title": f"👀 Watching mode {OPEN_L}–{bh[0]}:{bh[1]:02d}: collecting data, no signals",
                 "lines": [now_s, f"At {bh[0]}:{bh[1]:02d} the desk decides the day: 🟢 GREEN (CALL) or 🔴 RED (PUT).",
                           f"From {bh[0]}:{bh[1]:02d}: a buy check on every closed 5-min candle until {end[0]}:{end[1]:02d}."],
                 "watch": w or None}
@@ -1305,7 +1305,11 @@ def _why_no_signal(a: str, b: str, rows: list, rules: dict, t: float) -> str:
     return "**No setup formed**: no 5-min candle met all conditions of P1 (strong dip in a trend) or P3 (calm pullback)"
 
 
-HOURS = (("10:30", "11:30"), ("11:30", "12:30"), ("12:30", "13:30"), ("13:30", "14:30"), ("14:30", "15:30"))
+# hourly tiles after the first hour, to the close (NIFTY 10:30–11:30 … 14:30–15:30; Natural Gas 10:00–11:00 … 23:00–23:55)
+HOURS = tuple(inst.hour_slots())
+FH_END = inst.HOURS["first_hour_end"]                  # end of the first-hour tile (NIFTY 10:30)
+OPEN_L = inst.label(inst.HOURS["open"])                # 9:15 (NIFTY) / 9:00 (Natural Gas)
+FH_NAME = f"{OPEN_L}–{inst.label(FH_END)}"
 
 
 KIND_WORD = {"green": "trended up", "red": "trended down", "neutral": "drifted (neutral)", "choppy": "choppy"}
@@ -1381,10 +1385,10 @@ def trade_review(r: dict, t: float, hours: list[dict], fh: dict | None) -> list[
     h = next((x for x in hours if x["from"] <= r["in"] < x["to"] and x["kind"] != "wait"), None)
     if h:
         hk, hname = h["kind"], f"{h['from']}–{h['to']}"
-    elif fh and r["in"] < "10:30":
+    elif fh and r["in"] < FH_END:
         e = fh.get("efficiency") or 0
         hk = ("green" if (fh.get("net") or 0) > 0 else "red") if e >= 0.35 else "neutral" if e >= 0.2 else "choppy"
-        hname = "9:15–10:30"
+        hname = FH_NAME
     else:
         hk, hname = None, ""
     with_side = {"CE": "green", "PE": "red"}[side]
@@ -1401,7 +1405,7 @@ def trade_review(r: dict, t: float, hours: list[dict], fh: dict | None) -> list[
         (good if ps == side.lower() else warn).append(f"pulse at entry on the {'CALL' if ps == 'ce' else 'PUT'} side")
     elif ps:
         warn.append(f"pulse at entry {ps}")
-    if (fh and fh.get("done") and "CHOPPY" in (fh.get("verdict") or "") and r["in"] >= "10:30"
+    if (fh and fh.get("done") and "CHOPPY" in (fh.get("verdict") or "") and r["in"] >= FH_END
             and "CHOPPY" not in ((sig or {}).get("watch_why") or "").upper()):
         warn.append("choppy day")
     parts = ([("✔ " + ", ".join(good))] if good else []) + ([("⚠ " + ", ".join(warn))] if warn else [])
@@ -1498,20 +1502,20 @@ def day_verdict(t: float, rules: dict, tl: dict | None, hours: list[dict], fh: d
     if len(c5) < 3:
         return None
     d0 = datetime.fromtimestamp(t, IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    final = t >= d0 + (15 * 60 + 30) * 60
+    final = t >= d0 + (inst.CLOSE[0] * 60 + inst.CLOSE[1]) * 60
     last, hi, lo = _so_far(c5, t) if not final else (c5[-1]["c"], max(x["h"] for x in c5), min(x["l"] for x in c5))
     net, rng = last - c5[0]["o"], hi - lo
     eff = abs(net) / rng if rng else 0.0
     kind = ("green" if net > 0 else "red") if eff >= 0.35 else "neutral" if eff >= 0.2 else "choppy"
     verdict = {"green": "📈 TRENDY DAY · GREEN (CALL side)", "red": "📉 TRENDY DAY · RED (PUT side)",
                "neutral": "⚪ NEUTRAL DAY", "choppy": "🌀 CHOPPY DAY"}[kind]
-    reason = (f"NIFTY {'rose' if net > 0 else 'fell'} **{abs(net):.0f} pts** from the 9:15 open"
+    reason = (f"NIFTY {'rose' if net > 0 else 'fell'} **{abs(net):.0f} pts** from the {OPEN_L} open"
               f"{' to the close' if final else ' so far'}, keeping **{eff:.0%}** of its **{rng:.0f}-pt** day range")
     # story: the tiles in order, equal neighbours merged
     parts = []
     if fh and fh.get("done"):
         fk = "choppy" if "CHOPPY" in (fh.get("verdict") or "") else ("green" if (fh.get("net") or 0) > 0 else "red")
-        parts.append(["09:15", "10:30", fk])
+        parts.append([inst.HOURS["open"], FH_END, fk])
     for h in hours:
         if h["kind"] == "wait":
             continue
@@ -1688,7 +1692,7 @@ def day_levels(t: float) -> dict | None:
     return {"prev_day": pd.strftime("%a %-d %b"), "prev_high": max(b["h"] for b in pb), "prev_low": min(b["l"] for b in pb),
             "prev_close": pb[-1]["c"], "today_open": tb[0]["o"] if tb else None,
             "range_high": max(b["h"] for b in orb) if orb else None, "range_low": min(b["l"] for b in orb) if orb else None,
-            "range_done": done, "range_label": f"9:15–{datetime.fromtimestamp(tb[0]['t'] + orm * 60, IST):%H:%M}" if tb else ""}
+            "range_done": done, "range_label": f"{inst.label(_hm(tb[0]['t']))}–{inst.label(_hm(tb[0]['t'] + orm * 60))}" if tb else ""}
 
 
 # ── Live trading page (user, 2026-12-11): each user's own Groww Trade API key, TOTP secret, registered IP, ON/OFF ──
@@ -1889,17 +1893,18 @@ def trades_payload(t: float) -> dict:
         r["mins"] = (_mins(r["out"]) - _mins(r["in"])) if r.get("out") else None
         h = next((x for x in hb if x["from"] <= r["in"] < x["to"] and x["kind"] != "wait"), None)
         r["hour"] = {"name": f"{h['from']}–{h['to']}", "verdict": h["verdict"]} if h else (
-            {"name": "9:15–10:30", "verdict": fh.get("verdict") or "⏳ forming"} if fh and r["in"] < "10:30" else None)
+            {"name": FH_NAME, "verdict": fh.get("verdict") or "⏳ forming"} if fh and r["in"] < FH_END else None)
         r.pop("sig", None)
     c5 = [b for b in (S["candles"].get("5m") or []) if ist_date(b["t"]) == day and b["t"] <= t]
     return {"date": datetime.fromtimestamp(t, IST).strftime("%a, %-d %b %Y"), "at": _hm(t), "rows": tl["rows"],
             "totals": {k: tl[k] for k in ("all", "taken", "missed", "watched")}, "not_taken": tl.get("not_taken", []),
-            "day_verdict": day_verdict(t, rules, tl, hb, fh), "candles": [{"t": b["t"], "c": b["c"], "h": b["h"], "l": b["l"]} for b in c5]}
+            "hours": inst.info()["hours"], "day_verdict": day_verdict(t, rules, tl, hb, fh), "candles": [{"t": b["t"], "c": b["c"], "h": b["h"], "l": b["l"]} for b in c5]}
 
 
 def _day_end(day: str) -> float:
     """15:35 IST on that day: everything (exits by 15:20, verdict at 15:30) is final by then."""
-    d = datetime.fromisoformat(day).replace(hour=15, minute=35, tzinfo=IST)
+    h, m = divmod(inst.CLOSE[0] * 60 + inst.CLOSE[1] + 5, 60)  # NIFTY 15:35 · Natural Gas 24:00 → next day 00:00
+    d = datetime.fromisoformat(day).replace(tzinfo=IST) + timedelta(hours=h, minutes=m)
     return d.timestamp()
 
 

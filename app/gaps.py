@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .groww_data import parse_candles
+from . import instrument as inst
 from .groww_oauth import TOKEN_FILE
 from .indicators import IST, ist_date
 from .paths import DATA, SECRETS
@@ -53,7 +54,7 @@ def check(S: dict, t: float) -> tuple[float, float] | None:
             prev = None
     gap = None
     if prev and t - prev > GAP:
-        a, b = max(prev, _day_t(t, 9, 15)), min(t, _day_t(t, 15, 30))
+        a, b = max(prev, _day_t(t, *inst.OPEN)), min(t, _day_t(t, *inst.CLOSE))  # this instrument's market hours
         if a < b and _logged_in_since(prev):
             gap = (a, t)
             S.setdefault("gaps", []).append(gap)

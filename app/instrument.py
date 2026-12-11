@@ -35,6 +35,41 @@ IS_NIFTY = KEY == "NIFTY"
 MCX = I.get("exchange") == "MCX"
 PACE = float(I.get("pace", 1))
 OI_RULES = bool(I.get("oi_rules", True))
+# market hours and the rules' times (user, 2026-12-11: Natural Gas runs the full MCX day; NSE/BSE keep NIFTY's)
+HOURS = {"open": "09:15", "close": "15:30", "range_minutes": 20, "first_entry": "09:35", "last_entry": "14:30",
+         "square_off": "15:00", "observe_until": "15:20", "observe_square_off": "15:29", "first_hour_end": "10:30",
+         **(I.get("hours") or {})}
+OWN_HOURS = bool(I.get("hours"))
+
+
+def hm(s: str) -> tuple[int, int]:
+    return int(s[:2]), int(s[3:5])
+
+
+OPEN, CLOSE = hm(HOURS["open"]), hm(HOURS["close"])
+
+
+def plus(s: str, minutes: int) -> str:
+    h, m = hm(s)
+    t = h * 60 + m + minutes
+    return f"{t // 60:02d}:{t % 60:02d}"
+
+
+def hour_slots() -> list[tuple[str, str]]:
+    """The hourly tiles after the first-hour tile, up to the close (NIFTY: 10:30–11:30 … 14:30–15:30)."""
+    out, a = [], HOURS["first_hour_end"]
+    while a < HOURS["close"]:
+        b = min(plus(a, 60), HOURS["close"])
+        out.append((a, b))
+        a = b
+    return out
+
+
+def label(s: str) -> str:
+    """09:00 → 9:00"""
+    return s[1:] if s.startswith("0") else s
+
+
 CSV_URL = os.environ.get("GROWW_INSTRUMENTS_URL", "https://growwapi-assets.groww.in/instruments/instrument.csv")
 CSV_DIR = ROOT / "data" / "instruments"   # one shared copy for every desk (22 MB a day)
 
@@ -59,10 +94,31 @@ def pts(v: float) -> float:
     return round(x, 2) if abs(x) < 10 else round(x, 1)
 
 
+def _hours(r: dict) -> None:
+    """Move every time in the rules onto this instrument's day (setups keep their own `until` unless it was the last entry)."""
+    H = HOURS
+    sess = r.setdefault("session", {})
+    old_last = sess.get("no_entry_after")
+    sess.update(no_entry_before=H["first_entry"], no_entry_after=H["last_entry"], observe_until=H["observe_until"],
+                observe_square_off=H["observe_square_off"])
+    for s in r.get("setups") or []:
+        if s.get("until") == old_last:
+            s["until"] = H["last_entry"]
+    r.setdefault("exits", {})["square_off"] = H["square_off"]
+    r["orb_minutes"] = int(H["range_minutes"])
+    oh, om = OPEN
+    fh, fm = hm(H["first_hour_end"])
+    cc = r.setdefault("choppy_day", {})
+    cc.update(candles=((fh * 60 + fm) - (oh * 60 + om)) // 5, at=H["first_hour_end"])
+    r.setdefault("day_bias", {})["at"] = plus(H["open"], 15)
+
+
 def rules(r: dict) -> dict:
     if IS_NIFTY:
         return r
     r = copy.deepcopy(r)
+    if OWN_HOURS:
+        _hours(r)
     for sec, ks in POINT_KEYS.items():
         d = r.get(sec) or {}
         for k in ks:
@@ -85,6 +141,8 @@ def guard(g: dict) -> dict:
     if IS_NIFTY:
         return g
     g = dict(g)
+    if OWN_HOURS:
+        g["square_off_at"] = HOURS["square_off"]
     if lot_size():
         g["lot_size"] = lot_size()
     if I.get("max_premium_per_unit_inr"):
@@ -253,5 +311,8 @@ def show(body: bytes) -> bytes:
 
 def info() -> dict:
     return {"key": KEY, "name": NAME, "short": SHORT, "scale": SCALE, "oi_rules": OI_RULES, "exchange": I["exchange"],
-            "tested": IS_NIFTY, "lot_size": lot_size(), "expiry": str(expiry()) if expiry() else None}
+            "tested": IS_NIFTY, "lot_size": lot_size(), "expiry": str(expiry()) if expiry() else None,
+            "hours": {**HOURS, **{k: label(HOURS[k]) for k in ("open", "close", "first_entry", "last_entry", "square_off",
+                                                               "observe_until", "observe_square_off", "first_hour_end")},
+                      "opening_end": label(plus(HOURS["open"], 15)), "range_end": label(plus(HOURS["open"], int(HOURS["range_minutes"])))}}
 

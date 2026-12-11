@@ -29,7 +29,7 @@ def journal(event: str, **kw) -> None:
 def next_expiry(weekday: int, now: float) -> date:
     n = datetime.fromtimestamp(now, IST)
     days = (weekday - n.weekday()) % 7
-    if days == 0 and (n.hour, n.minute) >= (15, 30):
+    if days == 0 and (n.hour, n.minute) >= inst.CLOSE:
         days = 7
     return n.date() + timedelta(days=days)
 

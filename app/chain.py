@@ -9,6 +9,7 @@ import time
 from datetime import datetime
 
 from .indicators import IST
+from . import instrument as inst
 
 
 def summary(chain: dict) -> dict:
@@ -133,7 +134,7 @@ def pick_itm_for_move(chain: dict, s: dict, side: str, cfg: dict, gain: float, m
     exp = chain.get("expiry") or s.get("expiry")
     yrs = 1 / 365
     if exp:
-        e = datetime.fromisoformat(str(exp)).replace(hour=15, minute=30, tzinfo=IST).timestamp()
+        e = datetime.fromisoformat(str(exp)).replace(hour=inst.CLOSE[0], minute=inst.CLOSE[1], tzinfo=IST).timestamp()
         yrs = max(e - t, 300) / (365 * 86400)
     rows = {r["strike"]: r for r in chain["rows"]}
     with_iv = [(r["strike"], r[side]["iv"]) for r in chain["rows"] if r[side].get("iv")]

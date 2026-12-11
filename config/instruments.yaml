@@ -9,7 +9,9 @@
 # max_premium_per_unit_inr: replaces guardrails' ₹250 cap (a NIFTY number); ≤ max_itm_points deep already limits it.
 # strikes_each_side: chain width (ATM ± n strikes); NIFTY's is in groww_tools.yaml (4).
 # pace: 1 = NIFTY's refresh speed (prices 2 s, candles 10 s, chain 20 s); 2 = half as many Groww calls.
-# Market hours and the rules' times (9:15 open, last entry 14:30, square-off 15:00) are the same for every instrument.
+# hours: market hours and the rules' times. Default (NSE/BSE: NIFTY, BANKNIFTY, SENSEX) = 9:15 open, day range 9:15–9:35,
+#        first entry 9:35, last entry 14:30, square-off 15:00, watched trades until 15:20 (closed 15:29), close 15:30.
+#        NATURALGAS (MCX) has its own (user, 2026-12-11): MCX winter hours 9:00–23:55 (summer, mid-Mar → early Nov: 23:30).
 
 NIFTY:
   name: NIFTY
@@ -71,3 +73,13 @@ NATURALGAS:
   spot: {segment: COMMODITY, query_type: fno, near_future: true}
   oi_rules: false
   pace: 2
+  hours:                     # user, 2026-12-11: full MCX day
+    open: "09:00"
+    close: "23:55"           # MCX winter close; change to "23:30" when MCX moves to summer hours (around mid-March)
+    range_minutes: 30        # day range 9:00–9:30: high = resistance, low = support
+    first_entry: "10:00"
+    last_entry: "22:30"
+    square_off: "23:00"      # every counted (and live) trade closed by 23:00
+    observe_until: "23:30"   # watched trades (not counted, paper only) 22:31–23:30…
+    observe_square_off: "23:45"  # …closed by 23:45
+    first_hour_end: "10:00"  # first-hour tile 9:00–10:00, then one tile per hour to the close
