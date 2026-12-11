@@ -377,45 +377,51 @@ async def _briefs(who: dict) -> list[dict]:
 
 
 # user, 2026-12-11: no pictures or music on the home page; text only. One thought a day (original lines, rotate by date).
+# user, 2026-12-11: thoughts run by themselves in a carousel (no button), each with its own picture (emoji scene, no files).
+# (picture, tag, thought, two gradient colours). Original lines: motivation + respect for the risk.
 QUOTES = [
-    ("Today is a new chart. Yesterday's candles don't decide today's trade: your rules do.", "Start fresh"),
-    ("Losing a trade is not losing the game. Keeping the stop is how you stay in it long enough to win.", "Stay in the game"),
-    ("Winners aren't the ones who never lose. They lose small, learn fast and show up again tomorrow.", "Show up"),
-    ("The market pays patience. Wait for your setup like it's the only one today, then take it without fear.", "Patience"),
-    ("Discipline is choosing what you want most over what you want right now.", "Discipline"),
-    ("One good trade, done exactly by the plan, is a better day than ten trades done on a feeling.", "Quality over quantity"),
-    ("You can't control where the market goes. You control your entry, your size and your stop. That's enough to win.", "Control what you can"),
-    ("Every expert was once a beginner who refused to quit after a bad day.", "Keep going"),
-    ("A calm mind sees the setup. A hungry mind sees only the money. Breathe, then trade.", "Calm"),
-    ("Small, steady gains compound into big dreams. Protect the capital; the profits will follow.", "Compounding"),
-    ("The best traders aren't fearless. They feel the fear and still follow the plan.", "Courage"),
-    ("Your journal is your coach. Read yesterday, trade today better.", "Learn"),
-    ("Today I trade my plan, keep my stops, and walk away proud, whatever the P&L says.", "Today's promise"),
-    ("Consistency beats brilliance. Do the simple things right, every single day.", "Consistency"),
+    ("🌅", "A new day", "Today is a fresh chart. Yesterday's loss doesn't decide today: your rules do. Begin again, with a clear mind.",
+     "#ff9f0a", "#ff375f"),
+    ("🏔️", "Your dream", "Your dream is worth fighting for. Don't give up on it after one red day: the people who reach the top "
+     "are the ones who kept climbing.", "#5e5ce6", "#0a84ff"),
+    ("🛡️", "Respect the risk", "F&O is risky, and that's exactly why the stop exists. Protect your capital first; "
+     "a trader who survives today gets to win tomorrow.", "#ff453a", "#bf5af2"),
+    ("🌱", "Small steps, big future", "Small, steady gains compound into big dreams. One disciplined trade a day "
+     "builds the career you want.", "#30d158", "#64d2ff"),
+    ("🧭", "Follow your plan", "Fear and greed shout; your plan speaks quietly. Listen to the plan, and the market "
+     "can't push you around.", "#64d2ff", "#30d158"),
+    ("🔥", "Today I will win", "I am ready. I trade my setups, keep my stops, and walk away proud. Follow your dreams: "
+     "without them there's nowhere worth going.", "#ffd60a", "#ff9f0a"),
 ]
 
 
 def _hero(hello: str, name: str, n) -> str:
-    """Apple-style text hero: date, big greeting, the thought of the day, a short pledge."""
+    """Apple-style hero: date, greeting, then an auto-sliding carousel of thoughts (one every 6 s, dots, pause on hover)."""
     who = f', <span class="nm">{escape(name)}</span>' if name else ""
-    i = n.timetuple().tm_yday % len(QUOTES)
-    q, tag = QUOTES[i]
-    data = json.dumps([[a, b] for a, b in QUOTES]).replace("<", "\\u003c")
+    slides = "".join(
+        f'''<div class="slide" style="--c1:{c1};--c2:{c2}"><div class="art"><span class="orb o1"></span><span class="orb o2"></span>
+        <span class="emo">{e}</span></div><div class="qt"><div class="qtag">{escape(t)}</div><blockquote>“{escape(q)}”</blockquote></div></div>'''
+        for e, t, q, c1, c2 in QUOTES)
+    dots = "".join(f'<button type="button" aria-label="Thought {k + 1}"></button>' for k in range(len(QUOTES)))
     return f"""<section class="hero">
   <div class="glow g1"></div><div class="glow g2"></div>
   <div class="date">{n:%A, %-d %B %Y · %H:%M} IST</div>
   <h1>{hello}{who}.</h1>
   <p class="lead">Today is your day. Trade your rules, respect the risk, and finish the day proud of how you played it.</p>
-  <figure class="quote"><div class="qtag" id="qtag">✨ {escape(tag)}</div>
-    <blockquote id="qtext">“{escape(q)}”</blockquote>
-    <button type="button" class="qnext" id="qnext">Another thought ↻</button></figure>
+  <div class="car" id="car"><div class="track" id="track">{slides}</div>
+    <div class="dots" id="dots">{dots}</div><div class="bar"><span id="bar"></span></div></div>
 </section>
 <div class="pledge"><div class="pt">My promise for today</div>
 <div class="tags"><span>✅ Only my tested setups</span><span>🛑 A stop on every trade</span><span>1️⃣ One trade at a time</span>
 <span>⏰ No entries after the last-entry time</span><span>🧘 No revenge trades</span><span>📓 Review every trade</span></div></div>
-<script>(function(){{const Q={data};let i={i};document.getElementById('qnext').onclick=function(){{
-i=(i+1)%Q.length;const t=document.getElementById('qtext');t.style.opacity=0;setTimeout(function(){{
-t.textContent='“'+Q[i][0]+'”';document.getElementById('qtag').textContent='✨ '+Q[i][1];t.style.opacity=1;}},180);}};}})();</script>"""
+<script>(function(){{const N={len(QUOTES)},T=6000,tr=document.getElementById('track'),ds=[...document.querySelectorAll('#dots button')],
+bar=document.getElementById('bar'),car=document.getElementById('car');let i={n.timetuple().tm_yday % len(QUOTES)},t0=Date.now(),held=0,pause=false;
+function go(k){{i=(k+N)%N;tr.style.transform='translateX('+(-100*i)+'%)';ds.forEach((d,j)=>d.classList.toggle('on',j===i));t0=Date.now();held=0;}}
+ds.forEach((d,j)=>d.onclick=()=>go(j));car.onmouseenter=()=>{{pause=true;held=Date.now()-t0;}};car.onmouseleave=()=>{{pause=false;t0=Date.now()-held;}};
+let x0=null;car.addEventListener('touchstart',e=>x0=e.touches[0].clientX,{{passive:true}});
+car.addEventListener('touchend',e=>{{if(x0===null)return;const dx=e.changedTouches[0].clientX-x0;if(Math.abs(dx)>40)go(i+(dx<0?1:-1));x0=null;}});
+function tick(){{const el=pause?held:Date.now()-t0;bar.style.width=Math.min(100,el/T*100)+'%';if(!pause&&el>=T)go(i+1);requestAnimationFrame(tick);}}
+tr.style.transition='none';go(i);requestAnimationFrame(()=>{{tr.style.transition='';}});tick();}})();</script>"""
 
 
 def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = None, err: str = "") -> HTMLResponse:
@@ -463,11 +469,23 @@ background:linear-gradient(160deg,#16161a 0%,#0c0c0e 100%);border:1px solid #232
 .hero h1{{margin:8px 0 12px;font-size:clamp(38px,6vw,64px);line-height:1.02;letter-spacing:-.04em;font-weight:700}}
 .hero h1 .nm{{background:linear-gradient(90deg,#ffd60a,#30d158);-webkit-background-clip:text;background-clip:text;color:transparent}}
 .lead{{margin:0 0 26px;color:#d1d1d6;font-size:19px;line-height:1.45;max-width:640px}}
-.quote{{margin:0;padding:26px 28px 22px;border-radius:24px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
+.car{{position:relative;overflow:hidden;border-radius:26px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);
 backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}}
-.qtag{{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#ffd60a}}
-.quote blockquote{{margin:10px 0 14px;font-size:clamp(22px,3vw,30px);line-height:1.3;letter-spacing:-.02em;font-weight:600;transition:opacity .18s}}
-.qnext{{border:0;background:transparent;color:#0a84ff;font:600 14px/1 inherit;cursor:pointer;padding:0}}
+.track{{display:flex;transition:transform .8s cubic-bezier(.65,0,.35,1)}}
+.slide{{flex:0 0 100%;display:grid;grid-template-columns:200px 1fr;gap:26px;align-items:center;padding:24px 28px 40px}}
+.art{{position:relative;height:170px;border-radius:22px;overflow:hidden;display:grid;place-items:center;
+background:linear-gradient(135deg,var(--c1),var(--c2));box-shadow:0 12px 40px -12px var(--c1)}}
+.orb{{position:absolute;border-radius:50%;background:rgba(255,255,255,.22)}} .o1{{width:120px;height:120px;top:-40px;right:-30px}}
+.o2{{width:80px;height:80px;bottom:-30px;left:-20px;background:rgba(0,0,0,.15)}}
+.emo{{position:relative;font-size:84px;filter:drop-shadow(0 8px 14px rgba(0,0,0,.35))}}
+.slide .emo{{animation:float 6s ease-in-out infinite}} @keyframes float{{50%{{transform:translateY(-8px) scale(1.04)}}}}
+.qtag{{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--c1)}}
+.qt blockquote{{margin:8px 0 0;font-size:clamp(20px,2.6vw,28px);line-height:1.3;letter-spacing:-.02em;font-weight:600}}
+.dots{{position:absolute;left:0;right:0;bottom:14px;display:flex;justify-content:center;gap:8px}}
+.dots button{{width:8px;height:8px;border-radius:99px;border:0;padding:0;background:rgba(255,255,255,.3);cursor:pointer;transition:.3s}}
+.dots button.on{{width:24px;background:#fff}}
+.bar{{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.06)}} .bar span{{display:block;height:100%;width:0;
+background:linear-gradient(90deg,#ffd60a,#30d158)}}
 .pledge{{margin:18px 0 4px;text-align:center}} .pt{{color:#8e8e93;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;margin-bottom:8px}}
 .tags{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}}
 .tags span{{background:#1c1c1e;border:1px solid #2c2c2e;border-radius:999px;padding:7px 14px;font-size:13px;color:#e5e5ea}}
@@ -496,7 +514,7 @@ background:linear-gradient(90deg,#0a84ff,#30d158)}} .go:hover{{filter:brightness
 .box p,.box li{{color:#c7c7cc;font-size:14px}} .box ul{{margin:0;padding-left:18px}} .box li{{margin:4px 0}}
 .src{{font-size:11px;color:#8e8e93}} .foot{{text-align:center;color:#636366;font-size:12px;margin-top:22px}}
 .foot a{{color:#8e8e93}}
-@media(max-width:720px){{.hero{{padding:30px 20px 24px}}.quote{{padding:20px}}.risk{{grid-template-columns:1fr}}}}
+@media(max-width:720px){{.hero{{padding:30px 20px 24px}}.slide{{grid-template-columns:1fr;gap:16px;padding:18px 18px 40px}}.art{{height:130px}}.risk{{grid-template-columns:1fr}}}}
 </style></head><body><div class="wrap">
 {_hero(hello, name, n)}
 <h2>Which desks do you want to trade today?</h2>

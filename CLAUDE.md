@@ -192,8 +192,8 @@ desk cards with checkboxes (first visit of the day ticks the markets open now; /
 per user per day in data/desk_select.json → /?i=<first>. Tabs (inst.js) show only the chosen desks
 (+ the one open) and a big 🏠 Choose desks button. Unchosen desks are only hidden: they keep running/trading.
 Home page look (user, 2026-12-11, final): NO pictures and NO music (user removed them). Text-only Apple-style hero: date,
-greeting, "Today is your day" line, a thought of the day (`QUOTES` in gateway.py, original lines, rotates by date, "Another
-thought ↻"), a "My promise for today" chip row, then desk cards and the SEBI risk boxes. static/home holds only the user's
+greeting, "Today is your day" line, a carousel of 6 thoughts (`QUOTES` in gateway.py, original lines, each with an emoji picture on a
+gradient; slides by itself every 6 s, dots, pause on hover, swipe on phones; no button needed), a "My promise for today" chip row, then desk cards and the SEBI risk boxes. static/home holds only the user's
 own gitignored files.
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
