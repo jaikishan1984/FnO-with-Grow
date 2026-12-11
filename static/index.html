@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nifty Options Desk</title>
-<script src="/static/inst.js?v=20261211e"></script>
+<script src="/static/inst.js?v=20261211h"></script>
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   /* Apple-style dark: system font, system colours, soft rounded surfaces */
@@ -23,6 +23,13 @@
   .pill.ok { color:var(--up); border-color:#1d4d47; } .pill.bad { color:var(--down); border-color:#5a2726; }
   .pill.practice { color:#fff; background:var(--purple); border-color:var(--purple); font-weight:600; }
   .spacer { flex:1; }
+  .ctl { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .modes { display:inline-flex; background:#1c1c1e; border-radius:999px; padding:3px; gap:2px; }
+  .modes button, .modes a { font-size:13px; font-weight:600; padding:6px 14px; border-radius:999px; border:0; background:transparent;
+    color:#8e8e93; text-decoration:none; white-space:nowrap; cursor:pointer; }
+  .modes .on.paper { background:#0a84ff; color:#fff; } .modes .on.live { background:#ff453a; color:#fff; }
+  .modes .warn { background:#ff9f0a; color:#000; }
+  .stopnote { font-size:13px; color:#ff6961; font-weight:600; }
   .livechip { font-size:13px; font-weight:600; padding:7px 14px; border-radius:999px; border:1.5px solid #ff9f0a; color:#ff9f0a; text-decoration:none; white-space:nowrap; }
   .livechip.off { border-color:#636366; color:#d1d1d6; }
   .livechip.on { background:#ff453a; color:#fff; } .livechip.warn { background:#ff9f0a; color:#000; }
@@ -254,8 +261,15 @@
     <span class="pill" id="feed">—</span>
     <span class="spacer"></span>
     <button id="authBtn" class="primary" style="display:none">Connect Groww</button>
-    <a class="livechip" id="livechip" href="/live" title="Real orders on your Groww account (Groww Trade API)">⚡ Set up LIVE trading</a>
-    <button class="danger" id="killBtn" title="Stop all new trades today">■ Stop trading today</button>
+    <!-- user, 2026-12-11: 1) Trading started / stopped decides everything; 2) only when started: Paper OR Live -->
+    <div class="ctl">
+      <button class="danger" id="killBtn" title="Stop all new trades today">■ Stop trading</button>
+      <div class="modes" id="modes">
+        <button id="paperBtn" title="Trades are tracked on paper only, no orders">📝 Paper trading</button>
+        <a id="livechip" href="/live" title="Real orders on your Groww account (opens the Live checklist)">⚡ Live trading</a>
+      </div>
+      <span class="stopnote" id="stopnote" hidden>Trading stopped: no paper or live trades</span>
+    </div>
     <span class="who" id="who"></span>
   </header>
   <!-- user, 2026-12-10: yesterday's high / close / low and today's open, right under the spot price -->
@@ -321,6 +335,6 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261211f"></script>
+<script src="/static/app.js?v=20261211g"></script>
 </body>
 </html>

@@ -262,6 +262,54 @@ async def call(method: str, path: str, *, params: dict | None = None, body: dict
     raise LiveError("Groww login failed")
 
 
+SEG_NAME = {"FNO": "F&O (futures & options)", "COMMODITY": "Commodity", "CASH": "Equity cash"}
+ACCOUNT = DATA / "groww_account.json"   # last segment check, so the page shows it after a restart
+
+
+async def account_check(force: bool = False) -> dict:
+    """User, 2026-12-11: is this desk's segment enabled on the user's Groww account? Read-only (/v1/user/detail:
+    active_segments e.g. CASH/FNO/COMMODITY, nse_enabled, bse_enabled). Re-checked every 30 min while Live is ON."""
+    old = STATE.get("account") or _account_saved()
+    if not force and old and time.time() - old.get("t", 0) < 1800:
+        return old
+    try:
+        u = await call("GET", "/v1/user/detail")
+    except (LiveError, httpx.HTTPError) as e:
+        a = {**(old or {}), "t": time.time(), "error": str(e)[:160]}
+        STATE["account"] = a
+        return a
+    segs = [str(x).upper() for x in (u.get("active_segments") or [])]
+    exch_ok = {"NSE": u.get("nse_enabled"), "BSE": u.get("bse_enabled")}.get(EXCH, True)
+    seg_ok = SEG in segs
+    missing = []
+    if not seg_ok:
+        missing.append(f"the {SEG_NAME.get(SEG, SEG)} segment")
+    if exch_ok is False:
+        missing.append(f"trading on {EXCH}")
+    a = {"t": time.time(), "segments": segs, "nse": u.get("nse_enabled"), "bse": u.get("bse_enabled"),
+         "need": f"{SEG_NAME.get(SEG, SEG)} on {EXCH}", "ok": not missing, "missing": missing, "error": None}
+    STATE["account"] = a
+    try:
+        ACCOUNT.write_text(json.dumps(a))
+    except OSError:
+        pass
+    if missing:
+        alert(f"Your Groww account does not have {' and '.join(missing)} enabled, so live {inst.NAME} orders can't be placed. "
+              f"Enable it in the Groww app (Profile → Segments / account settings), then test again. Trades stay paper.", "warn")
+    return a
+
+
+def _account_saved() -> dict | None:
+    try:
+        return json.loads(ACCOUNT.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def account_view() -> dict | None:
+    return STATE.get("account") or _account_saved()
+
+
 async def place(symbol: str, qty: int, side: str, ref: str) -> dict:
     return await call("POST", "/v1/order/create", body={
         "trading_symbol": symbol, "quantity": int(qty), "validity": "DAY", "exchange": EXCH, "segment": SEG,
@@ -395,6 +443,8 @@ def _close_paper(p: dict, fill: float, why: str, t: float) -> None:
 
 async def sync(desk, t: float, guard: dict) -> None:
     sw = switch()
+    if configured() and sw.get("on"):
+        await account_check()   # every 30 min while Live is ON: is this desk's segment still enabled on Groww?
     if not configured() or not desk.positions:
         if sw.get("on"):
             await check_ip()
@@ -411,6 +461,11 @@ async def sync(desk, t: float, guard: dict) -> None:
             elif STATE["ip_ok"] is False:
                 p["live"] = {"state": "skipped", "why": f"internet IP changed to {STATE['ip_now']} (not registered)"}
                 alert(f"Live entry for {p['contract']} skipped: your internet IP is now {STATE['ip_now']}. {IP_STEPS}")
+            elif (acc := await account_check()) and acc.get("ok") is False:
+                # user, 2026-12-11: the desk's segment (F&O on NSE/BSE, Commodity on MCX) must be enabled on Groww
+                p["live"] = {"state": "skipped", "why": f"Groww account: {' and '.join(acc['missing'])} not enabled"}
+                alert(f"Live entry for {p['contract']} skipped (paper only): your Groww account does not have "
+                      f"{' and '.join(acc['missing'])} enabled.", "warn")
             elif not ip_confirmed() or (STATE["ip_now"] and ip_confirmed() != STATE["ip_now"]):
                 # user, 2026-12-11: no live order until the user confirmed this exact IP is registered on Groww
                 p["live"] = {"state": "skipped", "why": "IP not confirmed as registered on Groww"}
@@ -538,7 +593,7 @@ def view(desk=None) -> dict:
                "status": p["status"]} for p in (desk.positions if desk else []) if p.get("live")
               and datetime.fromtimestamp(p.get("opened", 0), IST).date() == datetime.now(IST).date()]
     return {"configured": configured(), "on": bool(sw.get("on")), "since": sw.get("since"), "off_why": sw.get("why"),
-            "ip_confirmed": c.get("ip_confirmed"),
+            "ip_confirmed": c.get("ip_confirmed"), "account": account_view(),
             "ip_registered": c.get("ip"), "ip_now": STATE["ip_now"], "ip_ok": STATE["ip_ok"],
             "alerts": [a for a in STATE["alerts"] if now - a["t"] < 6 * 3600][-8:],
             "needs_action": [tr for tr in trades if tr["state"] == "exit_failed"], "trades": trades,

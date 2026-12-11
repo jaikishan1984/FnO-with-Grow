@@ -210,12 +210,14 @@ async function refresh() {
   $("clock").textContent = new Date((S.now + IST) * 1000).toISOString().slice(11, 16) + " IST";
   if (S.day) { $("date").textContent = S.day.label; $("expiry").style.display = S.day.expiry_day ? "" : "none"; }
   if (S.dry_run) { $("feed").textContent = "PRACTICE (scripted data)" + (S.auto ? " · AUTO" : ""); $("feed").className = "pill practice"; }
-  else if (S.auth.authorized && !S.status) { $("feed").textContent = "Groww connected ✓" + (S.live_on ? " · AUTO LIVE 🔴" : S.auto ? " · AUTO PAPER" : ""); $("feed").className = "pill ok"; }
+  else if (S.auth.authorized && !S.status) { $("feed").textContent = "Groww connected ✓"; $("feed").className = "pill ok"; }
   else { $("feed").textContent = "Groww not connected"; $("feed").className = "pill bad"; }
   $("authBtn").style.display = S.auth.authorized ? "none" : "";
   const killed = !!(S.guardrails && S.guardrails.kill_switch && !S.dry_run);
-  $("killBtn").textContent = killed ? "▶ Start trading again" : "■ Stop trading today";
+  // user, 2026-12-11: Trading button first; Paper / Live only while trading is started, one at a time
+  $("killBtn").textContent = killed ? "▶ Start trading" : "■ Stop trading";
   $("killBtn").className = killed ? "resume" : "danger";
+  $("modes").hidden = killed; $("stopnote").hidden = !killed;
   renderPractice(); renderAction(); renderStrength(); renderScore(); renderDay(); renderGlitches(); renderDetails();
   return true;
 }
@@ -234,10 +236,15 @@ async function startPractice(scenario) {
 }
 async function stopPractice() { await post("/api/dryrun/stop"); tickAll(); }
 $("authBtn").onclick = () => { location.href = "/auth/login"; };
+$("paperBtn").onclick = async () => {
+  if (!(S && S.live && S.live.on)) return;   // already paper
+  if (!confirm("Switch to PAPER trading? New trades will be paper only (no Groww orders). An open live trade is still managed.")) return;
+  await post("/api/mode", { mode: "paper" }); tickAll();
+};
 $("killBtn").onclick = async () => {
   const on = !(S && S.guardrails && S.guardrails.kill_switch);
-  if (on && !confirm("Stop all new trades for today? Open trades are still managed. You can start again with the same button.")) return;
-  if (!on && !confirm("Start trading again today? The desk will take new trades when your rules pass.")) return;
+  if (on && !confirm("STOP trading? No new trades at all: no paper and no live (Live is switched off). Open trades are still managed until they close. Start again with the same button.")) return;
+  if (!on && !confirm("START trading? The desk takes new trades when your rules pass, in PAPER mode. Switch to Live from the Live button.")) return;
   await post("/api/kill", { on }); tickAll();
 };
 $("detailsBox").addEventListener("toggle", () => refresh());
@@ -332,8 +339,12 @@ function renderLive() {
   const L = S.live; const chip = $("livechip"), ban = $("livebanner");
   if (!L || !chip) return;
   const ipBad = L.ip_ok === false;
-  chip.textContent = L.on ? (ipBad ? "LIVE · IP changed ⚠" : "🔴 LIVE trading ON") : (L.configured ? "Live trading: OFF" : "⚡ Set up LIVE trading");
-  chip.className = "livechip" + (L.on ? (ipBad ? " warn" : " on") : (L.configured ? " off" : ""));
+  chip.textContent = L.on ? (ipBad ? "🔴 Live · IP changed ⚠" : "🔴 Live trading ON") : "⚡ Live trading";
+  chip.className = L.on ? (ipBad ? "warn" : "on live") : "";
+  const pb = $("paperBtn");
+  pb.textContent = L.on ? "📝 Paper trading" : "📝 Paper trading ON";
+  pb.className = L.on ? "" : "on paper";
+  chip.title = L.on ? "Real orders on your Groww account" : "Switch to Live: opens the checklist (all checks must pass)";
   const now = Date.now() / 1000;
   const msgs = [];
   (L.needs_action || []).forEach((t) => msgs.push(`⚠ CLOSE ${esc(t.symbol)} YOURSELF in the Groww app: the desk's sell was rejected.`));

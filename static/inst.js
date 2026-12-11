@@ -28,6 +28,9 @@
   .itab{flex:1 0 170px;max-width:300px;display:block;text-decoration:none;color:#f5f5f7;background:#1c1c1e;border-radius:14px;
     padding:7px 12px;border:1.5px solid transparent;font:13px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
   .itab:hover{background:#2c2c2e}
+  .ihome{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-decoration:none;
+    color:#fff;background:#0a84ff;border-radius:14px;padding:6px 14px;font:600 20px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  .ihome span{font-size:11px;font-weight:600}.ihome:hover{background:#0071e3}
   .itab.on{border-color:#0a84ff;background:#13243a}
   .itab .r1{display:flex;align-items:baseline;gap:8px}
   .itab .nm{font-weight:700;letter-spacing:.01em}
@@ -57,11 +60,13 @@
     const st = [];
     if (x.down) st.push(x.starting ? "starting…" : "desk off");
     else if (!x.authorized) st.push("Groww not connected");
-    if (x.live_on) st.push(`<span class="lv">LIVE</span>`);
+    // user, 2026-12-11: each desk's trading state: stopped / paper / live
+    if (!x.down) st.push(x.kill ? `<span class="off">■ stopped</span>` : x.live_on ? `<span class="lv">LIVE</span>` : `<span class="tr" style="background:#3a3a3c">paper</span>`);
     if (x.open) st.push(`<span class="tr">${esc(x.open.side)} ${x.open.pnl_pts >= 0 ? "+" : ""}${fmt(x.open.pnl_pts, d ? 2 : 1)}</span>`);
     else if (x.signal && x.signal.status === "pending") st.push(`<span class="sg">signal</span>`);
     // user, 2026-12-11: open now / off hours by the exchange's own hours (Natural Gas trades till 23:55)
     const ses = x.session || {};
+    if (x.account_warn) st.push(`<span class="lv" title="${esc(x.account_warn)}">segment off</span>`);
     if (!x.down) st.push(ses.open ? `<span class="op">● open</span>` : `<span class="off">off hours</span>`);
     if (!x.down && x.authorized && !x.open && ses.open) st.push(x.market_open ? "watching" : "after desk hours");
     const pl = x.trades ? `<span class="pl ${x.pnl_inr >= 0 ? "up" : "dn"}">${x.trades} tr · ₹${fmt(x.pnl_inr, 0)}</span>` : "";
@@ -81,7 +86,11 @@
       bar = document.createElement("nav"); bar.id = "itabs"; bar.className = "itabs";
       document.body.insertBefore(bar, document.body.firstChild);
     }
-    bar.innerHTML = (r.instruments || []).map(tab).join("");
+    // user, 2026-12-11: only the desks chosen on the home page (plus the one open now), and a big Home button
+    const sel = r.selected || [];
+    const shown = (r.instruments || []).filter((x) => !sel.length || sel.includes(x.key) || x.key === I);
+    bar.innerHTML = `<a class="ihome" data-inst="1" href="/home" title="Choose which desks to show">🏠<span>Choose desks</span></a>`
+      + shown.map(tab).join("");
     // user, 2026-12-11: this desk's exchange hours and whether it can be traded right now, on top of every page
     const me = (r.instruments || []).find((x) => x.key === I);
     let hb = document.getElementById("ihours");
@@ -92,6 +101,7 @@
     hb.className = "ihours " + (ses.open ? "open" : "off");
     hb.innerHTML = `<span><b>${esc(me.name)}</b> · ${esc(ses.exchange)} trading hours <b>${esc(ses.hours)}</b> IST, Mon–Fri</span>
       <span class="st">${ses.open ? "🟢" : "⚫"} ${esc(ses.status)}</span>
+      ${me.account_warn ? `<span class="st" style="color:#ff453a">⚠ ${esc(me.account_warn)}</span>` : ""}
       <small>Desk: ${esc(ses.desk)}${ses.note ? " · " + esc(ses.note) : ""} · exchange holidays not checked</small>`;
   }
   const start = () => { draw(); setInterval(draw, 5000); };
