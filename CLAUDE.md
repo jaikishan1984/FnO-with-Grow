@@ -169,6 +169,10 @@ Natural Gas hours (user, 2026-12-11, option A full MCX day): `hours:` in instrum
 then hourly tiles to 23:55, day verdict/archive at the close. `inst.rules/guard` rewrite session, setup `until`, exits,
 orb_minutes, choppy_day, day_bias, square_off_at; is_market_open, candle cutoff, gaps, expiry time and UI labels
 (`S.instrument.hours`, `/api/trades` hours) follow it.
+Exchange hours banner (user, 2026-12-11): `exchange_hours` in instruments.yaml → `inst.session(t)` (in /api/brief) → inst.js
+draws a banner under the tabs on every page (exchange hours, 🟢 Open now / ⚫ Off hours · opens …, the desk's own entry and
+square-off times) and an open / off-hours chip on each tab. NSE/BSE F&O 9:15–15:45 since 2026-12-07 (index contract on its
+own expiry day stops 15:30); Groww option candles end 15:40 bar. MCX Natural Gas 9:00–23:55 winter. Holidays not checked.
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).

@@ -9,11 +9,17 @@
 # max_premium_per_unit_inr: replaces guardrails' ₹250 cap (a NIFTY number); ≤ max_itm_points deep already limits it.
 # strikes_each_side: chain width (ATM ± n strikes); NIFTY's is in groww_tools.yaml (4).
 # pace: 1 = NIFTY's refresh speed (prices 2 s, candles 10 s, chain 20 s); 2 = half as many Groww calls.
+# exchange_hours: the exchange's own trading hours, shown on top of every page with "open now" / "off hours" (user, 2026-12-11).
+#        NSE/BSE equity derivatives (since 2026-12-07, NSE circulars of 2026-12-03 under SEBI's 2026-10-15 framework):
+#        9:15–15:45; an index contract on its own expiry day stops at 15:30. Checked on Groww: NIFTY / BANKNIFTY / SENSEX
+#        options' last 5-min candle on 2026-12-11 was 15:40. The index value itself stops ~15:30, so the desk's own
+#        day (`hours`) still ends 15:30. MCX Natural Gas: 9:00–23:55 (winter), 9:00–23:30 (summer, ~mid-Mar → early Nov).
 # hours: market hours and the rules' times. Default (NSE/BSE: NIFTY, BANKNIFTY, SENSEX) = 9:15 open, day range 9:15–9:35,
 #        first entry 9:35, last entry 14:30, square-off 15:00, watched trades until 15:20 (closed 15:29), close 15:30.
 #        NATURALGAS (MCX) has its own (user, 2026-12-11): MCX winter hours 9:00–23:55 (summer, mid-Mar → early Nov: 23:30).
 
 NIFTY:
+  exchange_hours: {label: "NSE F&O", open: "09:15", close: "15:45", expiry_close: "15:30"}
   name: NIFTY
   short: NIFTY
   scale: 1.0
@@ -28,6 +34,7 @@ NIFTY:
   pace: 1
 
 BANKNIFTY:
+  exchange_hours: {label: "NSE F&O", open: "09:15", close: "15:45", expiry_close: "15:30"}
   name: BANK NIFTY
   short: BANKNIFTY
   scale: 2.85
@@ -44,6 +51,7 @@ BANKNIFTY:
   pace: 2
 
 SENSEX:
+  exchange_hours: {label: "BSE F&O", open: "09:15", close: "15:45", expiry_close: "15:30"}
   name: SENSEX
   short: SENSEX
   scale: 3.25
@@ -60,6 +68,7 @@ SENSEX:
   pace: 2
 
 NATURALGAS:
+  exchange_hours: {label: "MCX", open: "09:00", close: "23:55", note: "MCX winter hours; 9:00–23:30 in summer (mid-March to early November)"}
   name: NATURAL GAS
   short: NATURALGAS
   scale: 0.025

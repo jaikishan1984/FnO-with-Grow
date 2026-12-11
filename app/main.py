@@ -1809,6 +1809,7 @@ def api_brief():
         chg, pct = (round(spot - pc, 2), round(100 * (spot - pc) / pc, 2)) if spot and pc else (None, None)
     return {**inst.info(), "spot": spot, "chg": chg, "chg_pct": round(pct, 2) if pct is not None else None,
             "authorized": bool(oauth.access_token()), "error": S["error"], "market_open": is_market_open(t),
+            "session": inst.session(t),
             "live_on": bool(lt.switch().get("on", False) and lt.configured()),
             "kill": bool(effective_guard().get("kill_switch")),
             "open": {"side": op["side"], "contract": op["contract"], "pnl_pts": op.get("pnl_pts"), "pnl_inr": op.get("pnl_inr"),

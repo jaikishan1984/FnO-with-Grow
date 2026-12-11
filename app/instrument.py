@@ -49,6 +49,38 @@ def hm(s: str) -> tuple[int, int]:
 OPEN, CLOSE = hm(HOURS["open"]), hm(HOURS["close"])
 
 
+EXCH = {"label": I.get("exchange", ""), "open": HOURS["open"], "close": HOURS["close"], **(I.get("exchange_hours") or {})}
+
+
+def _ampm(s: str) -> str:
+    h, m = hm(s)
+    return f"{(h - 1) % 12 + 1}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def session(t: float) -> dict:
+    """User, 2026-12-11: the exchange's trading hours and whether the instrument can be traded right now."""
+    from datetime import timedelta
+    n = datetime.fromtimestamp(t, IST)
+    exp = expiry()
+    exp_day = bool(exp and exp == n.date() and EXCH.get("expiry_close"))
+    close = EXCH["expiry_close"] if exp_day else EXCH["close"]
+    now = (n.hour, n.minute)
+    is_open = n.weekday() < 5 and hm(EXCH["open"]) <= now < hm(close)
+    if is_open:
+        status = f"Open now · closes {_ampm(close)}" + (" today (expiry day)" if exp_day else "")
+    else:
+        d = n.date() + timedelta(days=0 if n.weekday() < 5 and now < hm(EXCH["open"]) else 1)
+        while d.weekday() >= 5:
+            d += timedelta(days=1)
+        when = "today" if d == n.date() else "tomorrow" if d == n.date() + timedelta(days=1) else d.strftime("%a %-d %b")
+        status = f"Off hours · not available to trade now · opens {when} {_ampm(EXCH['open'])}"
+    hours = f"{_ampm(EXCH['open'])} – {_ampm(EXCH['close'])}"
+    note = EXCH.get("note") or (f"an index contract stops at {_ampm(EXCH['expiry_close'])} on its expiry day" if EXCH.get("expiry_close") else "")
+    desk = f"entries {_ampm(HOURS['first_entry'])} – {_ampm(HOURS['last_entry'])}, every trade closed by {_ampm(HOURS['square_off'])}"
+    return {"open": is_open, "exchange": EXCH["label"], "hours": hours, "note": note, "status": status, "desk": desk,
+            "expiry_day": exp_day, "holidays_checked": False}
+
+
 def plus(s: str, minutes: int) -> str:
     h, m = hm(s)
     t = h * 60 + m + minutes
