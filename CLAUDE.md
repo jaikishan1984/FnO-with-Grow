@@ -173,6 +173,11 @@ Exchange hours banner (user, 2026-12-11): `exchange_hours` in instruments.yaml �
 draws a banner under the tabs on every page (exchange hours, 🟢 Open now / ⚫ Off hours · opens …, the desk's own entry and
 square-off times) and an open / off-hours chip on each tab. NSE/BSE F&O 9:15–15:45 since 2026-12-07 (index contract on its
 own expiry day stops 15:30); Groww option candles end 15:40 bar. MCX Natural Gas 9:00–23:55 winter. Holidays not checked.
+Static IP guard (user, 2026-12-11, after Arpit's GA005 "No registered IPs found"): Groww checks the registered static IP
+only on ORDER calls; Test connection (token + /v1/user/detail) can't see it. Live page shows the current internet IP with
+"register exactly this on Groww"; Switch LIVE ON needs the tick "I have registered <ip>" (`live.confirm_ip`, creds
+`ip_confirmed`). New live entries are skipped (paper) unless ip_confirmed == current IP. A GA005 / "registered IP" rejection
+(`live.ip_rejected`) switches Live OFF on ALL of that user's desks (live.json gets `why`) and clears the confirmation.
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is
 set (Mac unchanged): password + signed session cookie on every route, gzip, Groww "paste-back" login (Groww's shared
 client only allows http://localhost:52155/oauth/callback, so the user pastes that address into /auth/paste).

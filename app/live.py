@@ -27,6 +27,7 @@ import hashlib
 import hmac
 import io
 import json
+from pathlib import Path
 import os
 import struct
 import subprocess
@@ -83,6 +84,64 @@ def save_creds(api_key: str | None, totp_secret: str | None, ip: str) -> None:
     tmp.chmod(0o600)
     tmp.replace(CRED)
     TOKEN.unlink(missing_ok=True)
+
+
+def _write_creds(c: dict) -> None:
+    SECRETS.mkdir(parents=True, exist_ok=True)
+    tmp = CRED.with_suffix(".tmp")
+    tmp.write_text(json.dumps(c))
+    tmp.chmod(0o600)
+    tmp.replace(CRED)
+
+
+def ip_confirmed() -> str | None:
+    """User, 2026-12-11: the IP the user ticked "I have registered this on Groww" for (cleared after a GA005 rejection)."""
+    return creds().get("ip_confirmed")
+
+
+def confirm_ip(ip: str) -> None:
+    c = creds()
+    c.update(ip=ip, ip_confirmed=ip, ip_confirmed_at=time.time())
+    _write_creds(c)
+
+
+def _desk_root() -> Path:
+    """This user's desk folder: NIFTY desk = DATA itself; other instruments live in <DATA>/inst/<KEY>."""
+    return DATA.parent.parent if DATA.parent.name == "inst" else DATA
+
+
+def all_switches() -> list[Path]:
+    """The Live switch of every instrument desk of this user (they share one Groww key and one IP)."""
+    root = _desk_root()
+    return [root / "live.json"] + sorted((root / "inst").glob("*/live.json"))
+
+
+IP_STEPS = ("Groww accepts API orders only from an IP registered on your Groww account. Open groww.in → Trading APIs, "
+            "add your internet IP in the static IP section, then on this desk's Live page tick “I have registered this IP "
+            "on Groww” and switch Live ON again.")
+
+
+def ip_rejected(err: str) -> None:
+    """User, 2026-12-11: Groww refused an order for the IP (GA005): stop live entries on EVERY desk of this user, so the
+    next signals don't hit the same wall, and ask for the IP to be registered and confirmed again."""
+    why = f"Groww rejected a live order: no registered IP ({err[:120]})"
+    for f in all_switches():
+        try:
+            cur = json.loads(f.read_text()) if f.exists() else {}
+        except (OSError, ValueError):
+            cur = {}
+        if cur.get("on") or f == SWITCH:
+            f.write_text(json.dumps({"on": False, "since": time.time(), "why": why}))
+    c = creds()
+    c.pop("ip_confirmed", None)
+    _write_creds(c)
+    journal("live_off", why=why)
+    alert(f"⛔ LIVE switched OFF on all your desks: {why}. {IP_STEPS}")
+
+
+def is_ip_error(err: str) -> bool:
+    e = err.lower()
+    return "ga005" in e or "registered ip" in e or "register your ip" in e
 
 
 def switch() -> dict:
@@ -351,6 +410,12 @@ async def sync(desk, t: float, guard: dict) -> None:
                 p["live"] = {"state": "skipped", "why": "Stop trading is on"}
             elif STATE["ip_ok"] is False:
                 p["live"] = {"state": "skipped", "why": f"internet IP changed to {STATE['ip_now']} (not registered)"}
+                alert(f"Live entry for {p['contract']} skipped: your internet IP is now {STATE['ip_now']}. {IP_STEPS}")
+            elif not ip_confirmed() or (STATE["ip_now"] and ip_confirmed() != STATE["ip_now"]):
+                # user, 2026-12-11: no live order until the user confirmed this exact IP is registered on Groww
+                p["live"] = {"state": "skipped", "why": "IP not confirmed as registered on Groww"}
+                alert(f"Live entry for {p['contract']} skipped (paper only): the IP {STATE['ip_now'] or ''} is not confirmed as "
+                      f"registered on Groww. {IP_STEPS}")
                 alert(f"Trade {p['contract']} NOT sent to Groww: your internet IP changed. It runs as paper only.")
             else:
                 await _enter(p, t)
@@ -375,6 +440,8 @@ async def _enter(p: dict, t: float) -> None:
     except (LiveError, httpx.HTTPError) as e:
         p["live"] = {"state": "failed", "why": str(e)}
         alert(f"Groww REJECTED the live entry for {p['contract']}: {e}. The trade runs as paper only.")
+        if is_ip_error(str(e)):
+            ip_rejected(str(e))
 
 
 async def _step(p: dict, L: dict, t: float) -> None:
@@ -470,7 +537,8 @@ def view(desk=None) -> dict:
     trades = [{"contract": p["contract"], **{k: p["live"].get(k) for k in ("state", "symbol", "qty", "fill", "exit_fill", "why")},
                "status": p["status"]} for p in (desk.positions if desk else []) if p.get("live")
               and datetime.fromtimestamp(p.get("opened", 0), IST).date() == datetime.now(IST).date()]
-    return {"configured": configured(), "on": bool(sw.get("on")), "since": sw.get("since"),
+    return {"configured": configured(), "on": bool(sw.get("on")), "since": sw.get("since"), "off_why": sw.get("why"),
+            "ip_confirmed": c.get("ip_confirmed"),
             "ip_registered": c.get("ip"), "ip_now": STATE["ip_now"], "ip_ok": STATE["ip_ok"],
             "alerts": [a for a in STATE["alerts"] if now - a["t"] < 6 * 3600][-8:],
             "needs_action": [tr for tr in trades if tr["state"] == "exit_failed"], "trades": trades,
