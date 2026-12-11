@@ -458,6 +458,41 @@ else if(on&&!file){document.addEventListener('pointerdown',kick); document.addEv
 })();</script>"""
 
 
+CREDITS = [  # free-licensed media in static/home (user, 2026-12-11); CC licences need this attribution
+    ("Bull & Bear sculpture, Frankfurt Stock Exchange", "Dietmar Rabich", "CC BY-SA 4.0",
+     "https://commons.wikimedia.org/wiki/File:Frankfurt_am_Main,_Skulptur_-Bulle_%26_B%C3%A4r-_--_2015_--_6763.jpg"),
+    ("Statue of Bull in front of BSE Mumbai", "Pradeep717", "CC BY-SA 4.0",
+     "https://commons.wikimedia.org/wiki/File:Statue_of_Bull_in_front_of_BSE_Mumbai.jpg"),
+    ("Standing Alaskan Coastal Brown bear", "Alan Vernon", "CC BY 2.0",
+     "https://commons.wikimedia.org/wiki/File:Standing_Alaskan_Coastal_Brown_bear.jpg"),
+    ("Music: “Hitman”", "Kevin MacLeod (incompetech.com)", "CC BY 4.0",
+     "https://commons.wikimedia.org/wiki/File:Hitman_by_Kevin_MacLeod.ogg"),
+]
+
+
+def _hero(hello: str, name: str, n) -> str:
+    """Apple-style hero: the Frankfurt Bull & Bear photo full width, the greeting on it; then a bull tile and a bear tile."""
+    hero = _media("hero", ("jpg", "jpeg", "webp", "png"))
+    bg = f"background-image:linear-gradient(180deg,rgba(0,0,0,.05) 20%,rgba(0,0,0,.55) 60%,#000 100%),url('/home-media/{hero}')" if hero else ""
+    who = f', <span class="nm">{escape(name)}</span>' if name else ""
+    def tile(stem: str, svg: str, kind: str, title: str, line: str) -> str:
+        f = _media(stem, ("jpg", "jpeg", "webp", "png"))
+        pic = f'<div class="pic" style="background-image:url(\'/home-media/{f}\')"></div>' if f else f'<div class="pic svg">{svg}</div>'
+        return f'<div class="tile {kind}">{pic}<div class="cap"><div class="k">{title}</div><p>{line}</p></div></div>'
+    return f"""<section class="hero{' photo' if hero else ''}" style="{bg}">{'' if hero else _candles_svg()}
+  <div class="htext"><div class="date">{n:%A, %-d %B %Y · %H:%M} IST</div>
+  <h1>{hello}{who}.</h1>
+  <p>How are you today? We wish you a calm, focused session and the best of luck. Bulls or bears, the market rewards
+  <b>discipline</b>: trade only your rules, keep every stop, and walk away when the day is done.</p></div>
+</section>
+<div class="tags"><span>✅ Only your tested setups</span><span>🛑 A stop on every trade</span><span>1️⃣ One trade at a time</span>
+<span>⏰ Respect the last-entry time</span><span>🧘 No revenge trades</span></div>
+<section class="duo">
+  {tile("bull", BULL_SVG, "bull", "🐂 The Bull", "Markets rise in steps. Ride the trend only when your setup says so, with a stop below.")}
+  {tile("bear", BEAR_SVG, "bear", "🐻 The Bear", "Markets fall fast. Protect capital first: keep the stop, size small, never average a loser.")}
+</section>"""
+
+
 def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = None, err: str = "") -> HTMLResponse:
     """User, 2026-12-11: localhost:8000 opens HERE: a greeting, bull & bear, the risk in SEBI's numbers, and the desks to
     choose for today (checkboxes). Only the chosen desks show as tabs afterwards."""
@@ -494,17 +529,26 @@ def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = N
 radial-gradient(1000px 600px at 95% 0,#2a0f0f 0,transparent 55%),#000;color:#f5f5f7;
 font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","Helvetica Neue",sans-serif;min-height:100vh}}
 .wrap{{max-width:1040px;margin:0 auto;padding:28px 18px 40px}}
-.hero{{position:relative;display:grid;grid-template-columns:150px 1fr 150px;align-items:center;gap:16px;background:linear-gradient(180deg,#151517,#0b0b0c);
-border:1px solid #2c2c2e;border-radius:26px;padding:26px 22px;overflow:hidden}}
+.hero{{position:relative;min-height:440px;border-radius:30px;overflow:hidden;display:flex;align-items:flex-end;
+background:#0b0b0c center/cover no-repeat;border:1px solid #1c1c1e}}
+.hero:not(.photo){{background:linear-gradient(180deg,#151517,#0b0b0c)}}
 .candles{{position:absolute;inset:auto 0 0 0;width:100%;height:60%;opacity:.14;pointer-events:none}}
-.beast{{width:150px;height:120px;position:relative;filter:drop-shadow(0 6px 18px rgba(0,0,0,.6))}}
-.hero .mid{{position:relative;text-align:center}}
-.hero h1{{margin:0;font-size:clamp(26px,4vw,38px);letter-spacing:-.02em}}
-.hero h1 .nm{{background:linear-gradient(90deg,#30d158,#64d2ff);-webkit-background-clip:text;background-clip:text;color:transparent}}
-.hero p{{margin:8px auto 0;max-width:560px;color:#c7c7cc;font-size:15px}}
-.hero .date{{color:#8e8e93;font-size:13px;margin-top:6px}}
-.tags{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}}
-.tags span{{background:#1c1c1e;border:1px solid #2c2c2e;border-radius:999px;padding:5px 12px;font-size:13px;color:#d1d1d6}}
+.htext{{position:relative;padding:34px 34px 30px;max-width:720px}}
+.hero .date{{color:rgba(255,255,255,.75);font-size:14px;font-weight:600;letter-spacing:.02em;text-transform:uppercase}}
+.hero h1{{margin:6px 0 10px;font-size:clamp(34px,5.4vw,58px);line-height:1.04;letter-spacing:-.035em;font-weight:700}}
+.hero h1 .nm{{background:linear-gradient(90deg,#ffd60a,#30d158);-webkit-background-clip:text;background-clip:text;color:transparent}}
+.hero p{{margin:0;color:rgba(255,255,255,.86);font-size:17px;line-height:1.5}}
+.tags{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:18px 0 6px}}
+.tags span{{background:#1c1c1e;border:1px solid #2c2c2e;border-radius:999px;padding:6px 13px;font-size:13px;color:#d1d1d6}}
+.duo{{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}}
+.tile{{position:relative;border-radius:26px;overflow:hidden;min-height:300px;background:#1c1c1e;display:flex;align-items:flex-end}}
+.tile .pic{{position:absolute;inset:0;background:center/cover no-repeat;transition:transform .6s ease}}
+.tile:hover .pic{{transform:scale(1.04)}}
+.tile .pic.svg{{display:grid;place-items:center}} .tile .pic.svg svg{{width:60%;height:auto}}
+.tile::after{{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 35%,rgba(0,0,0,.85) 100%)}}
+.tile .cap{{position:relative;z-index:1;padding:20px 22px}} .tile .k{{font-size:24px;font-weight:700;letter-spacing:-.02em}}
+.tile.bull .k{{color:#30d158}} .tile.bear .k{{color:#ff6961}} .tile p{{margin:4px 0 0;color:rgba(255,255,255,.85);font-size:14px}}
+.beast{{width:150px;height:120px}}
 h2{{font-size:20px;margin:30px 0 4px}} .sub{{color:#8e8e93;font-size:14px;margin:0 0 12px}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}}
 .card{{position:relative;display:block;background:#1c1c1e;border:2px solid #2c2c2e;border-radius:20px;padding:16px 16px 14px;cursor:pointer;transition:.15s}}
@@ -534,18 +578,12 @@ background:linear-gradient(90deg,#0a84ff,#30d158)}} .go:hover{{filter:brightness
 .music{{position:fixed;right:16px;bottom:16px;z-index:9;border:0;border-radius:999px;padding:9px 14px;font:600 13px/1 inherit;
 background:#1c1c1e;color:#f5f5f7;box-shadow:0 4px 18px rgba(0,0,0,.5);cursor:pointer;border:1px solid #3a3a3c}}
 .music.off{{color:#8e8e93}}
-@media(max-width:720px){{.hero{{grid-template-columns:1fr;padding-top:96px}}.beast{{position:absolute;top:12px;width:96px;height:78px}}
-.bull{{left:10px}}.bear{{right:10px}}.risk{{grid-template-columns:1fr}}}}
+@media(max-width:720px){{.hero{{min-height:380px}}.htext{{padding:24px 20px}}.duo{{grid-template-columns:1fr}}.tile{{min-height:240px}}
+.risk{{grid-template-columns:1fr}}}}
+.credits{{font-size:11px;color:#636366;text-align:center;margin-top:8px;line-height:1.6}} .credits a{{color:#8e8e93}}
 </style></head><body><div class="wrap">
-<button id="music" class="music" data-src="{'/home-media/' + _media('theme', ('mp3', 'm4a', 'ogg')) if _media('theme', ('mp3', 'm4a', 'ogg')) else ''}">🔊 Music on</button>
-<section class="hero">{_candles_svg()}{_photo('bull', BULL_SVG)}
-  <div class="mid"><h1>{hello}{', <span class="nm">' + escape(name) + '</span>' if name else ''} 👋</h1>
-  <div class="date">{n:%A, %-d %B %Y · %H:%M} IST</div>
-  <p>How are you today? We wish you a calm, focused session and good luck. Bulls or bears, the market rewards
-  <b>discipline</b>: trade only your rules, keep every stop, and walk away when the day is done.</p>
-  <div class="tags"><span>✅ Only your tested setups</span><span>🛑 A stop on every trade</span><span>1️⃣ One trade at a time</span>
-  <span>⏰ Respect the last-entry time</span><span>🧘 No revenge trades</span></div></div>{_photo('bear', BEAR_SVG)}
-</section>
+<button id="music" class="music" data-src="{'/home-media/' + _media('theme', ('ogg', 'm4a', 'mp3')) if _media('theme', ('ogg', 'm4a', 'mp3')) else ''}">🔊 Music on</button>
+{_hero(hello, name, n)}
 <h2>Which desks do you want to trade today?</h2>
 <p class="sub">Tick one or more. Only these show on screen; change it any time with the 🏠 Choose desks button.</p>
 {f'<div class="err">{escape(err)}</div>' if err else ''}
@@ -565,6 +603,7 @@ background:#1c1c1e;color:#f5f5f7;box-shadow:0 4px 18px rgba(0,0,0,.5);cursor:poi
   <p class="src">Rules don't guarantee profit; they keep losses small enough to stay in the game.</p></div>
 </section>
 <div class="foot">Options Desk · signals from your own rules on Groww data · not investment advice · <a href="/logout">Log out</a></div>
+<div class="credits">{" · ".join(f'{escape(t)} by {escape(a)}, <a href="{u}" target="_blank" rel="noopener">{escape(l)}</a>' for t, a, l, u in CREDITS if _media("hero" if "Frankfurt" in t else "bull" if "Bull in" in t else "bear" if "bear" in t else "theme", ("jpg", "ogg", "mp3", "png", "webp")))}</div>
 </div>{MUSIC_JS}</body></html>"""
     return HTMLResponse(page, 400 if err else 200)
 
@@ -575,7 +614,7 @@ def home_media(name: str, request: Request):
     if not _who(request):
         return JSONResponse({"detail": "log in first"}, 401)
     stem, _, ext = name.rpartition(".")
-    if stem not in ("bull", "bear", "theme") or ext not in ("png", "jpg", "jpeg", "webp", "mp3", "m4a", "ogg") \
+    if stem not in ("bull", "bear", "theme", "hero") or ext not in ("png", "jpg", "jpeg", "webp", "mp3", "m4a", "ogg") \
             or not (HOME_MEDIA / name).is_file():
         return JSONResponse({"detail": "not found"}, 404)
     return FileResponse(HOME_MEDIA / name)
