@@ -492,6 +492,18 @@ window.addEventListener('DOMContentLoaded',()=>{{const cd=document.getElementByI
 const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);cd.textContent=(d?d+'d ':'')+(d||h?h+'h ':'')+m+'m '+(d?'':String(s%60).padStart(2,'0')+'s');}};f();setInterval(f,1000);}}}});}})();</script>"""
 
 
+# user, 2026-12-11: tease the next segments (not built): Crypto and Forex, "coming soon".
+SOON_HTML = """<h2>🚀 New markets are coming</h2><p class="sub">We're building the next desks with the same discipline: your rules,
+a stop on every trade.</p><div class="soon">
+<div class="sc crypto"><div class="shine"></div><span class="badge">Coming soon</span><div class="ico">₿</div>
+<div class="st">Crypto desk</div><p>Bitcoin, Ethereum and more, around the clock. Rule-based signals for a market that never sleeps.</p>
+<div class="chips"><span>BTC</span><span>ETH</span><span>24 × 7</span></div></div>
+<div class="sc forex"><div class="shine"></div><span class="badge">Coming soon</span><div class="ico">💱</div>
+<div class="st">Forex desk</div><p>Currency pairs like USD/INR, EUR/INR and GBP/INR. The world's biggest market, traded your way.</p>
+<div class="chips"><span>USD/INR</span><span>EUR/INR</span><span>GBP/INR</span></div></div>
+</div>"""
+
+
 def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = None, err: str = "") -> HTMLResponse:
     """User, 2026-12-11: localhost:8000 opens HERE: a greeting, the thought of the day, the risk in SEBI's numbers, and the desks to
     choose for today (checkboxes). Only the chosen desks show as tabs afterwards."""
@@ -593,6 +605,22 @@ background:linear-gradient(90deg,#0a84ff,#30d158)}} .go:hover{{filter:brightness
 .s-pre{{background:linear-gradient(135deg,#2b260c,#121210);border-color:#6b5a12}} .s-open{{background:linear-gradient(135deg,#0d2416,#101211);border-color:#1f5a33}}
 .cd{{margin-top:10px;font-size:15px;color:#d1d1d6}} .cd b{{font-variant-numeric:tabular-nums;color:#ffd60a;font-size:18px}}
 .ds.rest{{background:#2c2c2e;color:#aeaeb2}}
+.soon{{display:grid;grid-template-columns:1fr 1fr;gap:12px}}
+.sc{{position:relative;overflow:hidden;border-radius:24px;padding:22px 22px 18px;border:1px solid rgba(255,255,255,.1);min-height:200px}}
+.sc.crypto{{background:radial-gradient(400px 220px at 85% 0%,rgba(255,159,10,.45),transparent 70%),linear-gradient(160deg,#2a1a05,#120c04)}}
+.sc.forex{{background:radial-gradient(400px 220px at 85% 0%,rgba(10,132,255,.45),transparent 70%),linear-gradient(160deg,#061a33,#050b14)}}
+.sc .ico{{font-size:46px;line-height:1;margin-bottom:10px;animation:float 5s ease-in-out infinite}}
+.sc.crypto .ico{{color:#ffb340;font-weight:800;text-shadow:0 0 24px rgba(255,159,10,.7)}}
+.sc .st{{font-size:24px;font-weight:700;letter-spacing:-.02em}} .sc p{{margin:6px 0 12px;color:#d1d1d6;font-size:14px;max-width:420px}}
+.sc .badge{{position:absolute;top:16px;right:16px;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
+padding:6px 11px;border-radius:999px;color:#000;background:linear-gradient(90deg,#ffd60a,#30d158);animation:pulse 2.4s ease-in-out infinite}}
+.sc.forex .badge{{background:linear-gradient(90deg,#64d2ff,#bf5af2)}}
+.sc .chips{{display:flex;gap:6px;flex-wrap:wrap}} .sc .chips span{{font-size:12px;padding:4px 10px;border-radius:999px;
+background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);color:#e5e5ea}}
+.sc .shine{{position:absolute;inset:0;background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.12) 50%,transparent 65%);
+transform:translateX(-100%);animation:shine 4.5s ease-in-out infinite}}
+@keyframes shine{{60%,100%{{transform:translateX(100%)}}}} @keyframes pulse{{50%{{transform:scale(1.07);box-shadow:0 0 18px rgba(255,214,10,.5)}}}}
+@media(max-width:720px){{.soon{{grid-template-columns:1fr}}}}
 .news{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}} .ncol{{background:#1c1c1e;border:1px solid #2c2c2e;border-radius:20px;padding:14px 16px}}
 .nh{{font-weight:700;font-size:16px;margin-bottom:6px}} .nw{{display:block;color:#f5f5f7;text-decoration:none;font-size:14px;line-height:1.35;
 padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span{{display:block;color:#8e8e93;font-size:12px;margin-top:2px}}
@@ -607,6 +635,7 @@ padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span
 {f'<div class="err">{escape(err)}</div>' if err else ''}
 <form method="post" action="/home"><div class="grid">{''.join(cards)}</div>
 <button class="go">Open selected desks →</button></form>
+{SOON_HTML}
 {_news_html(ph["mode"])}
 <section class="risk">
   <div class="box"><h3>⚠️ F&amp;O is high risk: SEBI's own numbers</h3>
