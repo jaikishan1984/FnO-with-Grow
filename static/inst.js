@@ -67,7 +67,7 @@
     else if (x.signal && x.signal.status === "pending") st.push(`<span class="sg">signal</span>`);
     // user, 2026-12-11: open now / off hours by the exchange's own hours (Natural Gas trades till 23:55)
     const ses = x.session || {};
-    if (x.account_warn) st.push(`<span class="lv" title="${esc(x.account_warn)}">segment off</span>`);
+    if (x.account_warn) st.push(`<span class="lv" title="${esc(x.account_warn)}">${x.account_warn.includes("balance") ? "low balance" : "segment off"}</span>`);
     if (!x.down) st.push(ses.open ? `<span class="op">● open</span>` : ses.phase === "preopen" ? `<span class="op">● opens soon</span>` : `<span class="off">off hours</span>`);
     if (!x.down && x.authorized && !x.open && ses.open) st.push(x.market_open ? "watching" : "after desk hours");
     const pl = x.trades ? `<span class="pl ${x.pnl_inr >= 0 ? "up" : "dn"}">${x.trades} tr · ₹${fmt(x.pnl_inr, 0)}</span>` : "";

@@ -264,13 +264,39 @@ async def call(method: str, path: str, *, params: dict | None = None, body: dict
 
 SEG_NAME = {"FNO": "F&O (futures & options)", "COMMODITY": "Commodity", "CASH": "Equity cash"}
 ACCOUNT = DATA / "groww_account.json"   # last segment check, so the page shows it after a restart
+# user, 2026-12-11: money on the Groww account. Live needs at least MIN_BALANCE available for buying options (less can't
+# hold a position worth trading); the suggestion per desk is the user's own guidance, shown on the Live page.
+MIN_BALANCE = 10_000
+SUGGEST = {"NIFTY": "₹15,000–20,000", "BANKNIFTY": "₹20,000 or more", "SENSEX": "₹10,000–20,000", "NATURALGAS": "₹20,000–30,000"}
+
+
+def _num(x) -> float | None:
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _balance(m: dict) -> tuple[float | None, str]:
+    """Money available to BUY options for this desk (Groww /v1/margins/detail/user, rupees). F&O desks:
+    fno_margin_details.option_buy_balance_available. Commodity: Groww's docs list no commodity field, so a commodity
+    option-buy field is used if the answer has one, else clear_cash."""
+    if SEG == "COMMODITY":
+        for k, v in m.items():
+            if "commodity" in k and isinstance(v, dict):
+                for kk, vv in v.items():
+                    if "option_buy" in kk and _num(vv) is not None:
+                        return _num(vv), "commodity option-buy balance"
+        return _num(m.get("clear_cash")), "clear cash"
+    b = _num((m.get("fno_margin_details") or {}).get("option_buy_balance_available"))
+    return (b, "F&O option-buy balance") if b is not None else (_num(m.get("clear_cash")), "clear cash")
 
 
 async def account_check(force: bool = False) -> dict:
     """User, 2026-12-11: is this desk's segment enabled on the user's Groww account? Read-only (/v1/user/detail:
     active_segments e.g. CASH/FNO/COMMODITY, nse_enabled, bse_enabled). Re-checked every 30 min while Live is ON."""
     old = STATE.get("account") or _account_saved()
-    if not force and old and time.time() - old.get("t", 0) < 1800:
+    if not force and old and "balance" in old and time.time() - old.get("t", 0) < 1800:   # old saves had no balance
         return old
     try:
         u = await call("GET", "/v1/user/detail")
@@ -286,13 +312,24 @@ async def account_check(force: bool = False) -> dict:
         missing.append(f"the {SEG_NAME.get(SEG, SEG)} segment")
     if exch_ok is False:
         missing.append(f"trading on {EXCH}")
+    bal, bal_kind, bal_err = None, "", None
+    try:
+        m = await call("GET", "/v1/margins/detail/user")   # read-only: money available on the account
+        bal, bal_kind = _balance(m)
+    except (LiveError, httpx.HTTPError) as e:
+        bal_err = str(e)[:160]
     a = {"t": time.time(), "segments": segs, "nse": u.get("nse_enabled"), "bse": u.get("bse_enabled"),
-         "need": f"{SEG_NAME.get(SEG, SEG)} on {EXCH}", "ok": not missing, "missing": missing, "error": None}
+         "need": f"{SEG_NAME.get(SEG, SEG)} on {EXCH}", "ok": not missing, "missing": missing, "error": None,
+         "balance": bal, "balance_kind": bal_kind, "balance_error": bal_err,
+         "balance_ok": bal is not None and bal >= MIN_BALANCE}
     STATE["account"] = a
     try:
         ACCOUNT.write_text(json.dumps(a))
     except OSError:
         pass
+    if bal is not None and bal < MIN_BALANCE:
+        alert(f"Groww balance is ₹{bal:,.0f}: below ₹{MIN_BALANCE:,}, so no live {inst.NAME} trades can be placed. Add money "
+              f"on Groww (suggested for {inst.NAME}: {SUGGEST.get(inst.KEY, '₹10,000+')}). Trades stay paper.", "warn")
     if missing:
         alert(f"Your Groww account does not have {' and '.join(missing)} enabled, so live {inst.NAME} orders can't be placed. "
               f"Enable it in the Groww app (Profile → Segments / account settings), then test again. Trades stay paper.", "warn")
@@ -466,6 +503,13 @@ async def sync(desk, t: float, guard: dict) -> None:
                 p["live"] = {"state": "skipped", "why": f"Groww account: {' and '.join(acc['missing'])} not enabled"}
                 alert(f"Live entry for {p['contract']} skipped (paper only): your Groww account does not have "
                       f"{' and '.join(acc['missing'])} enabled.", "warn")
+            elif not acc or not acc.get("balance_ok"):
+                # user, 2026-12-11: at least ₹10,000 available on Groww, else no live entry
+                bal = (acc or {}).get("balance")
+                p["live"] = {"state": "skipped", "why": f"Groww balance {'unknown' if bal is None else f'₹{bal:,.0f}'} "
+                                                        f"(needs ₹{MIN_BALANCE:,}+)"}
+                alert(f"Live entry for {p['contract']} skipped (paper only): Groww balance "
+                      f"{'could not be read' if bal is None else f'is ₹{bal:,.0f}'}; at least ₹{MIN_BALANCE:,} is needed.", "warn")
             elif not ip_confirmed() or (STATE["ip_now"] and ip_confirmed() != STATE["ip_now"]):
                 # user, 2026-12-11: no live order until the user confirmed this exact IP is registered on Groww
                 p["live"] = {"state": "skipped", "why": "IP not confirmed as registered on Groww"}

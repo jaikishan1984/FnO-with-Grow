@@ -1672,6 +1672,27 @@ def _live_steps() -> tuple[list, dict]:
                       form("test", "Test again")))
     else:
         steps.append(("todo", f"{e(need)} enabled on your Groww account", "Checked automatically by step 2.", ""))
+    # user, 2026-12-11: money on the Groww account, fetched fresh on every Test / Live ON (and every 30 min while Live)
+    bal, minb = acc.get("balance"), lt.MIN_BALANCE
+    sug = lt.SUGGEST.get(inst.KEY, "₹10,000 or more")
+    if not fetched:
+        steps.append(("todo", f"At least ₹{minb:,} on your Groww account", f"Checked by step 2 (Test connection). Suggested for "
+                      f"{e(inst.NAME)}: <b>{sug}</b>.", ""))
+    elif "balance" not in acc:   # checked before this step existed
+        steps.append(("todo", f"At least ₹{minb:,} on your Groww account", f"Not read yet. Click Test again to fetch your balance "
+                      f"(suggested for {e(inst.NAME)}: <b>{sug}</b>).", form("test", "Test again")))
+    elif bal is None:
+        steps.append(("bad", "Read your Groww balance", f"Couldn't read the balance{': ' + e(acc['balance_error']) if acc.get('balance_error') else ''}. "
+                      "Click Test again.", form("test", "Test again")))
+    elif bal < minb:
+        steps.append(("bad", f"Add money on Groww: balance ₹{bal:,.0f}",
+                      f"You can't place live trades with less than <b>₹{minb:,}</b>: there's no position worth taking for the day. "
+                      f"Add money on Groww (suggested for {e(inst.NAME)}: <b>{sug}</b>), then click Test again. "
+                      f"<small>({e(acc.get('balance_kind') or '')}, checked {when})</small>", form("test", "Test again")))
+    else:
+        steps.append(("done", f"Groww balance ₹{bal:,.0f}",
+                      f"Enough for live trades (minimum ₹{minb:,}; suggested for {e(inst.NAME)}: {sug}). "
+                      f"<small>{e(acc.get('balance_kind') or '')}, checked {when}</small>", form("test", "Refresh", "alt2 small")))
     if conf and conf == ip_now:
         steps.append(("done", "Static IP registered on Groww", f"You confirmed <b>{e(ip_now)}</b>. If your internet IP changes, this step turns pending again.", ""))
     else:
@@ -1793,7 +1814,9 @@ async def live_post(request: Request):
             if a.get("error"):
                 raise lt.LiveError(a["error"])
             seg = ", ".join(a.get("segments") or [])
-            return _live_page(msg="Login to Groww works ✓" + (f" · segments: {seg}" if seg else ""))
+            bal = a.get("balance")
+            return _live_page(msg="Login to Groww works ✓" + (f" · segments: {seg}" if seg else "")
+                              + (f" · balance ₹{bal:,.0f}" if bal is not None else " · balance couldn't be read"))
         except Exception as e:  # noqa: BLE001
             return _live_page(err=f"Groww said: {e}")
     if act == "on":
@@ -1803,8 +1826,13 @@ async def live_post(request: Request):
         a = await lt.account_check(force=True)
         if a.get("ok") is False:
             return _live_page(err=f"Your Groww account does not have {' and '.join(a['missing'])} enabled. Enable it in the Groww app first.")
+        if not a.get("balance_ok"):
+            bal = a.get("balance")
+            return _live_page(err=f"Your Groww balance is {'unknown' if bal is None else f'₹{bal:,.0f}'}: at least ₹{lt.MIN_BALANCE:,} is "
+                                  f"needed for live trading. Add money on Groww (suggested for {inst.NAME}: "
+                                  f"{lt.SUGGEST.get(inst.KEY, '₹10,000 or more')}), then try again.")
         if not ip or lt.ip_confirmed() != ip:
-            return _live_page(err="Confirm your static IP first (step 4). Groww rejects every order from an unregistered IP.")
+            return _live_page(err="Confirm your static IP first (step 5). Groww rejects every order from an unregistered IP.")
         pend = [f"{i}. {re.sub('<[^>]+>', '', t)}" for i, (st, t, *_) in enumerate(_live_steps()[0], 1) if st != "done"]
         if pend:
             return _live_page(err="Live can't be switched on yet. Not done: " + " · ".join(pend))
@@ -1844,7 +1872,10 @@ def api_brief():
             "authorized": bool(oauth.access_token()), "error": S["error"], "market_open": is_market_open(t),
             "session": inst.session(t),
             "account_warn": (lambda a: f"Groww account: {' and '.join(a['missing'])} not enabled, live orders blocked"
-                             if a and a.get("ok") is False else None)(lt.account_view() if lt.configured() else None),
+                             if a and a.get("ok") is False else
+                             f"Groww balance ₹{a['balance']:,.0f} (below ₹{lt.MIN_BALANCE:,}): live orders blocked"
+                             if a and lt.switch().get("on") and a.get("balance") is not None and not a.get("balance_ok") else None
+                             )(lt.account_view() if lt.configured() else None),
             "live_on": bool(lt.switch().get("on", False) and lt.configured()),
             "kill": bool(effective_guard().get("kill_switch")),
             "open": {"side": op["side"], "contract": op["contract"], "pnl_pts": op.get("pnl_pts"), "pnl_inr": op.get("pnl_inr"),
