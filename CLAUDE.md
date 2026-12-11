@@ -134,16 +134,13 @@ runs at the first tick of a new IST day: it archives yesterday to data/archive/<
 hours, first_hour, opening) and clears desk, replay, pulse and notes. The day is also archived at 15:30, and `backfill()`
 rebuilds missed days from the journal and data/catchup on start. Page /history (month → week Mon–Fri → day); a day opens
 /trades?date=. Data older than 31 days is pruned (archive, reports, pulse, catchup, glitches, journal lines).
-Users (user, 2026-12-10, `app/users.py`): once .secrets/users.json has a user, every page/API needs username +
-password (Mac and server); PBKDF2 hashes only; roles admin (owner) / viewer (friends: read-only; ADMIN_ONLY paths in
-server_mode). Admin manages users at /admin/users; first admin via `.venv/bin/python -m app.users add --admin` (the user
-types it; Claude never sets passwords). local_mcp sends X-Desk-Token (.secrets/local_token). Hosted flag: DESK_HOSTED=1.
-Multi-user (user, 2026-12-10, supersedes "viewer friends"): `app/gateway.py` on :8000 does the login and runs ONE DESK PER
-USER (app.main child processes on 127.0.0.1:81xx, port in users.json), max 3 users (`users.MAX_USERS`). Each user has their
-own Groww login, paper trades, journal, history and Stop-trading switch (data/kill_switch.json per desk); rules are shared.
-First admin = original data/ + .secrets/ (`home: root`); others data/users/<name>/ + .secrets/users/<name>/ (`app/paths.py`,
-env DESK_DATA / DESK_SECRETS). Desks only accept requests with the gateway's DESK_GATEWAY_TOKEN header. Admin = Users page.
-Groww Mac callback listener (52155) lives in the gateway. Live orders per user are NOT built (paper only).
+NO USERS / NO LOGIN (user, 2026-12-11, supersedes the 2026-12-10 users + multi-user notes): users, login, logout, the
+Users/admin pages and app/users.py are REMOVED. localhost:8000 opens the home page straight away. The gateway runs ONE desk
+per instrument for the owner (NIFTY 127.0.0.1:8101 with data/ + .secrets/, BANKNIFTY 8111, SENSEX 8121, NATURALGAS 8131 in
+data/inst/<KEY>; `paths.PORT_BASE`, `paths.local_token()` for local_mcp). Desks still only answer the gateway's
+DESK_GATEWAY_TOKEN. Only a hosted server with env DESK_PASSWORD asks for that one password (user "admin"); deploy/setup.sh
+asks for it. Old data/users/<name> and .secrets/users*.json are left on disk, unused. Each person (e.g. Arpit) runs their own
+copy on their own computer. Text below that says "per user" now means "this desk".
 RULES v8 (user, 2026-12-11, after a trend day the desk sat out): ROOM RULE REMOVED from P1/P3 (room still computed and
 shown). Day range = 9:15–9:35 (`orb_minutes: 20`): high = resistance, low = support, shown in the levels row. New setups:
 sr_bounce_ce (low within 10 pts of support, close back above, green body ≥ 10, close in top 30%), sr_breakdown_pe (opens
@@ -201,7 +198,8 @@ opens until it closes (`inst.session` can_trade / phase open|preopen|closed, PRE
 chip (a LIVE switch is still shown), and /api/kill refuses START off hours (409); STOP is always accepted (safety).
 Home page by phase (`_phase` in gateway.py): closed (night/early morning: QUOTES_REST, weekend: QUOTES_WEEKEND "have a great
 weekend"), mcx (only Natural Gas open: QUOTES_MCX + "Commodity time" + commodity news), preopen ("Get ready" + countdown), open.
-Status card lists each exchange's next open and when Start trading unlocks, with a live countdown. Commodity news = Google
+News follows the market: Market news (Nifty / Bank Nifty / Sensex headlines) except in commodity time
+(Commodity news). Status card lists each exchange's next open and when Start trading unlocks, with a live countdown. Commodity news = Google
 News RSS headlines for natural gas / gold / silver (user asked, 2026-12-11), refreshed every 30 min by the gateway
 (`news_loop`), stock-tip headlines filtered, READING ONLY: never used by rules or signals (Groww stays the only market data).
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): `app/server_mode.py`, on only when env DESK_PASSWORD is

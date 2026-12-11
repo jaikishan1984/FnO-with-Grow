@@ -24,7 +24,6 @@ from . import chain as ch
 from . import archive, gaps, manage, pulse, server_mode
 from . import live as lt  # real Groww orders (app/live.py); `live` here is the Groww data feed
 from . import instrument as inst  # which instrument this desk trades (config/instruments.yaml)
-from . import users as users_mod
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
 from datetime import datetime, time as dtime, timedelta
@@ -564,74 +563,10 @@ async def login_post(request: Request):
     return await server_mode.login_post(request) if server_mode.auth_on() else RedirectResponse("/", 303)
 
 
-@app.get("/logout")
-def logout():
-    return server_mode.logout()
-
-
 @app.get("/api/me")
 def api_me(request: Request):
     u = getattr(request.state, "user", None) or {"name": "local", "role": "admin"}
     return {**u, "login": server_mode.auth_on()}
-
-
-# ── users (user, 2026-12-10): admin-only page to add friends, reset passwords, remove users ──
-def _users_page(msg: str = "", err: str = "") -> HTMLResponse:
-    from html import escape as e
-    rows = "".join(
-        f'<div class="u"><div><b>{e(x["name"])}</b><span>{"admin" if x["role"] == "admin" else "viewer (can look, not change)"}</span></div>'
-        f'<form method="post" action="/admin/users"><input type="hidden" name="action" value="passwd"><input type="hidden" name="username" value="{e(x["name"])}">'
-        f'<input type="password" name="password" placeholder="new password" autocomplete="new-password"><button class="sm">Set</button></form>'
-        + ("" if x["role"] == "admin" else
-           f'<form method="post" action="/admin/users" onsubmit="return confirm(\'Remove {e(x["name"])}?\')"><input type="hidden" name="action" value="delete">'
-           f'<input type="hidden" name="username" value="{e(x["name"])}"><button class="sm red">Remove</button></form>')
-        + "</div>" for x in users_mod.listing())
-    body = ("<h1>Users</h1><p>Only you (admin) see this page. Friends you add can open the desk and see everything, "
-            "but can't connect Groww, stop trading or change anything.</p>"
-            + (f'<div class="ok">{e(msg)}</div>' if msg else "") + (f'<div class="err">{e(err)}</div>' if err else "")
-            + rows
-            + '<h2>Add a friend</h2><form method="post" action="/admin/users"><input type="hidden" name="action" value="add">'
-              '<input name="username" placeholder="username" autocapitalize="none" autocomplete="off">'
-              '<input type="password" name="password" placeholder="password (8+ characters)" autocomplete="new-password">'
-              '<button>Add viewer</button></form><a class="btn alt" href="/">Back to the desk</a>')
-    extra = ("<style>.u{background:#2c2c2e;border-radius:14px;padding:10px 12px;margin:8px 0}.u>div b{font-size:16px}"
-             ".u>div span{color:#98989f;font-size:12px;margin-left:8px}.u form{display:flex;gap:8px;align-items:center;margin:6px 0 0}"
-             ".u input{margin:0;padding:8px 10px;background:#3a3a3c}button.sm{width:auto;margin:0;padding:8px 14px}"
-             "button.red{background:#ff453a}h2{font-size:17px;margin:18px 0 4px}.ok{color:#30d158;font-size:14px}</style>")
-    return HTMLResponse(server_mode.PAGE.format(title="Users", body=extra + body), 400 if err else 200)
-
-
-@app.get("/admin/users", response_class=HTMLResponse)
-def admin_users():
-    return _users_page()
-
-
-@app.post("/admin/users", response_class=HTMLResponse)
-async def admin_users_post(request: Request):
-    f = await server_mode.form(request)
-    act, name, pw = f.get("action"), str(f.get("username", "")).strip(), str(f.get("password", ""))
-    if act == "add":
-        if not users_mod.any_users():
-            return _users_page(err="Create your own admin login first (Terminal: .venv/bin/python -m app.users add <name> --admin).")
-        if users_mod.get(name):
-            return _users_page(err="That username exists.")
-        err = users_mod.check_new(name, pw)
-        if err:
-            return _users_page(err=err)
-        users_mod.set_user(name, pw, "viewer")
-        return _users_page(msg=f"Added {name}. Share the username and password with them yourself.")
-    if act == "passwd":
-        if not users_mod.get(name):
-            return _users_page(err="No such user.")
-        err = users_mod.check_new(name, pw)
-        if err:
-            return _users_page(err=err)
-        users_mod.set_user(name, pw)
-        return _users_page(msg=f"Password changed for {name}" + (": log in again." if name == request.state.user["name"] else "."))
-    if act == "delete":
-        err = users_mod.delete(name)
-        return _users_page(msg="" if err else f"Removed {name}.", err=err or "")
-    return _users_page(err="Unknown action.")
 
 
 @app.get("/healthz")

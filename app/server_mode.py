@@ -1,9 +1,7 @@
 """Login + hosted mode.
 
-Login (user, 2026-12-10): as soon as a user exists in .secrets/users.json (app/users.py), every page and API needs a
-username + password, on the Mac too: a signed session cookie per user (HttpOnly, SameSite=Lax, Secure on HTTPS),
-30 days, ended by a password change. Admin = the owner; viewers (friends) can look but not change anything.
-Older servers without users keep working with DESK_PASSWORD (log in as "admin").
+Login: NONE on the Mac (user, 2026-12-11: users, login, logout and the Users page removed; localhost opens straight away).
+Only a hosted server with env DESK_PASSWORD asks for that one password (user "admin"), so a public address isn't open.
 
 Hosted mode (user, 2026-12-09: free cloud server, use from phone): env DESK_HOSTED=1 (or DESK_PASSWORD) on the server:
 - Groww login is "paste-back": Groww only allows its fixed localhost return address, so after logging in on groww.in
@@ -24,7 +22,7 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from . import users
+from . import paths
 
 PASSWORD = os.environ.get("DESK_PASSWORD", "")
 ON = bool(PASSWORD or os.environ.get("DESK_HOSTED"))   # hosted server (gzip, paste-back Groww login)
@@ -46,12 +44,10 @@ def _key() -> bytes:
 
 
 def auth_on() -> bool:
-    return users.any_users() or bool(PASSWORD)
+    return bool(PASSWORD)
 
 
 def _fp(name: str) -> str:
-    if users.any_users():
-        return users.fingerprint(name)
     return hashlib.sha256(PASSWORD.encode()).hexdigest()[:16] if name == "admin" and PASSWORD else ""
 
 
@@ -68,8 +64,7 @@ def session_user(tok: str | None) -> dict | None:
             return None
     except ValueError:
         return None
-    u = users.get(name)
-    return {"name": name, "role": u.get("role", "viewer") if u else "admin"}
+    return {"name": name, "role": "admin"}
 
 
 PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -87,7 +82,7 @@ a.btn.alt{{background:#2c2c2e}} .err{{color:#ff453a;font-size:14px}} ol{{padding
 
 
 def login_page(error: str = "") -> HTMLResponse:
-    body = (f"<h1>Nifty Options Desk</h1><p>Log in with your username and password.</p>"
+    body = (f"<h1>Nifty Options Desk</h1><p>Hosted desk: log in as <b>admin</b> with the desk password.</p>"
             + (f'<div class="err">{escape(error)}</div>' if error else "")
             + '<form method="post" action="/login">'
             '<input name="username" placeholder="Username" autofocus autocomplete="username" autocapitalize="none">'
@@ -110,10 +105,7 @@ async def login_post(request: Request):
     if len(_fails) >= 10:  # 10 wrong tries in 15 min: wait
         return login_page("Too many wrong tries. Wait 15 minutes.")
     name, pw = str(form_.get("username", "")).strip(), str(form_.get("password", ""))
-    if users.any_users():
-        ok = users.verify(name, pw)
-    else:  # older server: the single desk password, user "admin"
-        ok = bool(PASSWORD) and name == "admin" and hmac.compare_digest(pw.encode(), PASSWORD.encode())
+    ok = bool(PASSWORD) and name == "admin" and hmac.compare_digest(pw.encode(), PASSWORD.encode())
     if not ok:
         _fails.append(now)
         await asyncio.sleep(1)
@@ -144,7 +136,7 @@ async def guard(request: Request, call_next):
         request.state.user = {"name": "local", "role": "admin"}
         return await call_next(request)
     who = session_user(request.cookies.get(COOKIE))
-    if not who and hmac.compare_digest(request.headers.get("x-desk-token", ""), users.local_token()):
+    if not who and hmac.compare_digest(request.headers.get("x-desk-token", ""), paths.local_token()):
         who = {"name": "local-tools", "role": "viewer"}
     if not who:
         if path.startswith("/api/") or request.method != "GET":

@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 BASE = "http://127.0.0.1:8000"
-# the desk asks for a login once users exist; its own local tools use the local token instead (read-only viewer)
+# a hosted desk with a password lets its own local tools in with the local token
 _TOK = Path(__file__).resolve().parent.parent / ".secrets" / "local_token"
 
 TOOLS = [

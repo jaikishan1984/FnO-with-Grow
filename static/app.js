@@ -376,8 +376,3 @@ function renderLevels() {
 }
 
 
-// user, 2026-12-10: who is logged in · Users (admin) · Log out. Every user has their own desk and own Groww login.
-fetch("/api/me").then((r) => r.json()).then((me) => {
-  if (!me.login) return;
-  setHTML("who", `👤 ${esc(me.name)}${me.role === "admin" ? ` <a href="/admin/users">Users</a>` : ""} <a href="/logout">Log out</a>`);
-}).catch(() => {});

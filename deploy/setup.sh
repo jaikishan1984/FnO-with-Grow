@@ -24,8 +24,10 @@ echo "== code"
 if [ -d "$APP/.git" ]; then sudo git -C "$APP" pull -q; else sudo git clone -q "$REPO" "$APP"; fi
 sudo mkdir -p "$DATA/data" "$DATA/secrets"
 
-if [ ! -f "$DATA/env" ]; then   # hosted mode on (gzip, copy-paste Groww login); logins are users (below)
-  echo "DESK_HOSTED=1" | sudo tee "$DATA/env" >/dev/null
+if [ ! -f "$DATA/env" ]; then   # hosted mode on (gzip, copy-paste Groww login) + one desk password (a public address)
+  echo "== choose the desk password (you log in as 'admin' with it)"
+  read -rsp "Desk password: " DPW; echo
+  printf 'DESK_HOSTED=1\nDESK_PASSWORD=%s\n' "$DPW" | sudo tee "$DATA/env" >/dev/null
   sudo chmod 600 "$DATA/env"
 fi
 
@@ -56,13 +58,6 @@ sudo docker build -q -t desk "$APP" >/dev/null
 sudo docker rm -f desk >/dev/null 2>&1 || true
 sudo docker run -d --name desk --restart unless-stopped --network host --env-file "$DATA/env" \
   -v "$DATA/data:/app/data" -v "$DATA/secrets:/app/.secrets" desk >/dev/null
-
-if [ ! -f "$DATA/secrets/users.json" ]; then
-  echo "== your admin login (username + password; add up to 2 more users later on the Users page, each with their own Groww)"
-  read -rp "Admin username: " ADMIN_USER
-  sudo docker run --rm -it -v "$DATA/secrets:/app/.secrets" desk python -m app.users add "$ADMIN_USER" --admin
-  sudo docker restart desk >/dev/null
-fi
 
 echo "== checking"
 for i in $(seq 1 30); do curl -fs http://127.0.0.1:8000/healthz >/dev/null && break; sleep 2; done

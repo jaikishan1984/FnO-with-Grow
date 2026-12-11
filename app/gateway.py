@@ -1,20 +1,15 @@
-"""Gateway (user, 2026-12-10): one address, up to 3 users, each with their OWN desk and their OWN Groww login.
+"""Gateway: one address (localhost:8000) in front of the desks, one per instrument.
 
-    browser ──► gateway :8000 (login, Users page) ──► that user's desk 127.0.0.1:81xx (app.main, own data + Groww token)
+    browser ──► gateway :8000 (home page) ──► desk 127.0.0.1:8101 NIFTY · 8111 BANKNIFTY · 8121 SENSEX · 8131 NATURALGAS
 
-- Login: username + password (app/users.py, app/server_mode.py). The gateway proxies every other request to the
-  logged-in user's desk, adding a secret header only the gateway knows (DESK_GATEWAY_TOKEN), so desks can't be reached
-  around the login.
-- Each desk is the normal desk (app/main.py) started as a child process with its own DESK_DATA / DESK_SECRETS
-  (app/paths.py). The admin's desk keeps the original data/ and .secrets/ (all history kept).
-- The same rules (config/) for everyone; Stop trading is per desk. Paper trading only, as before.
-- Groww login: on the Mac the gateway listens on Groww's localhost:52155 redirect and forwards it to /auth/callback,
-  which lands on the desk of whoever is logged in in that browser. On the server it's the paste-back page, per desk.
-- With no users yet it serves the original desk without a login, as before.
-- Instruments (user, 2026-12-11): every user gets one desk per instrument in config/instruments.yaml (NIFTY, BANKNIFTY,
-  SENSEX, NATURALGAS), same rules. NIFTY is the original desk (same port, same data); the others run on port + 10·n
-  with data in <desk data>/inst/<KEY> and the user's Groww login shared. Requests carry ?i=<KEY> (static/inst.js adds
-  it; else the page they came from, else NIFTY). /api/overview = one line per instrument for the tabs on every page.
+- No users, no login (user, 2026-12-11: removed): localhost opens the home page straight away. Only a hosted server
+  with env DESK_PASSWORD asks for that one password (app/server_mode.py).
+- Each desk is the normal desk (app/main.py) as a child process. NIFTY uses data/ and .secrets/; the others keep their
+  data in data/inst/<KEY> and share the Groww login. The gateway adds a secret header (DESK_GATEWAY_TOKEN) so desks
+  only answer through it. Same rules (config/) for all; Stop trading, Live switch and journal per desk.
+- Groww login on the Mac: the gateway listens on Groww's localhost:52155 redirect and forwards it to /auth/callback.
+- Requests carry ?i=<KEY> (static/inst.js adds it; else the page they came from, else NIFTY). /api/overview = one line
+  per instrument for the tabs on every page.
 
 Run: .venv/bin/uvicorn app.gateway:app --port 8000 (./run.sh does this).
 """
@@ -36,7 +31,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from urllib.parse import parse_qs, urlparse
 
-from . import instrument, server_mode, users
+from . import instrument, server_mode
+from .paths import PORT_BASE, local_token
 from .paths import ROOT
 
 INSTS = instrument.keys()   # NIFTY first
@@ -89,13 +85,12 @@ class Desk:
             self.task.cancel()
 
 
-DESKS: dict[tuple[str, str], Desk] = {}   # (user, instrument) → desk
 LEGACY: dict[str, Desk] = {}               # no users yet: the original desks, no login
 client = httpx.AsyncClient(timeout=httpx.Timeout(60, connect=5), follow_redirects=False)
 
 
 def _save_pids() -> None:
-    pids = [str(d.proc.pid) for d in [*DESKS.values(), *LEGACY.values()] if d and d.proc]
+    pids = [str(d.proc.pid) for d in LEGACY.values() if d and d.proc]
     PIDS.parent.mkdir(exist_ok=True)
     PIDS.write_text("\n".join(pids))
 
@@ -120,26 +115,12 @@ def _dirs(data, sec, inst: str):
 
 
 async def sync_desks() -> None:
-    """Start the desks (one per instrument) of every user, stop desks of removed users."""
-    all_users = users.layout()
-    if all_users and LEGACY:
-        await asyncio.gather(*(d.stop() for d in LEGACY.values()))
-        LEGACY.clear()
-    if not all_users and not LEGACY:
-        for n, k in enumerate(INSTS):
+    """Start one desk per instrument (once)."""
+    for n, k in enumerate(INSTS):
+        if k not in LEGACY:
             data, sec = _dirs(None, None, k)
-            d = LEGACY[k] = Desk("local", users.PORT_BASE + 10 * n, data, sec, k)
+            d = LEGACY[k] = Desk("local", PORT_BASE + 10 * n, data, sec, k)
             d.task = asyncio.create_task(d.run())
-    for key in list(DESKS):
-        if key[0] not in all_users:
-            await DESKS.pop(key).stop()
-    for name, u in all_users.items():
-        base_data, base_sec = users.desk_dirs(name, u)
-        for n, k in enumerate(INSTS):
-            if (name, k) not in DESKS:
-                data, sec = _dirs(base_data, base_sec, k)
-                d = DESKS[(name, k)] = Desk(name, u["port"] + 10 * n, data, sec, k)
-                d.task = asyncio.create_task(d.run())
 
 
 def _inst(request: Request) -> str:
@@ -152,7 +133,7 @@ def _inst(request: Request) -> str:
 
 
 def _desk(who: dict, inst: str) -> Desk | None:
-    return LEGACY.get(inst) if not server_mode.auth_on() else DESKS.get((who["name"], inst))
+    return LEGACY.get(inst)
 
 
 async def callback_listener() -> None:
@@ -183,7 +164,7 @@ async def lifespan(_app):
     yield
     cb.cancel()
     nw.cancel()
-    await asyncio.gather(*(d.stop() for d in [*DESKS.values(), *LEGACY.values()] if d))
+    await asyncio.gather(*(d.stop() for d in LEGACY.values() if d))
     PIDS.unlink(missing_ok=True)
 
 
@@ -194,22 +175,20 @@ if server_mode.ON:  # hosted: compress JSON to stay inside the free data allowan
 
 
 def _who(request: Request) -> dict | None:
+    """No logins on the Mac (user, 2026-12-11). A hosted server with DESK_PASSWORD needs its session cookie."""
     if not server_mode.auth_on():
         return {"name": "local", "role": "admin"}
     who = server_mode.session_user(request.cookies.get(server_mode.COOKIE))
     if who:
-        who["role"] = users.role(users.get(who["name"]))
         return who
-    # the desk's own local tools (local_mcp on this machine): read-only, the admin's (original) desk
-    if request.method == "GET" and secrets.compare_digest(request.headers.get("x-desk-token", ""), users.local_token()):
-        root = next((x["name"] for x in users.listing() if x["root"]), None)
-        return {"name": root, "role": "user"} if root else None
+    if request.method == "GET" and secrets.compare_digest(request.headers.get("x-desk-token", ""), local_token()):
+        return {"name": "local", "role": "admin"}   # the desk's own local tools (local_mcp)
     return None
 
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True, "desks": {f"{n}/{k}": bool(d.proc and d.proc.poll() is None) for (n, k), d in DESKS.items()}}
+    return {"ok": True, "desks": {k: bool(d.proc and d.proc.poll() is None) for k, d in LEGACY.items()}}
 
 
 @app.get("/api/overview")
@@ -231,98 +210,14 @@ async def login_post(request: Request):
     return await server_mode.login_post(request) if server_mode.auth_on() else RedirectResponse("/", 303)
 
 
-@app.get("/logout")
-def logout():
-    return server_mode.logout()
-
-
 @app.get("/api/me")
 def api_me(request: Request):
     who = _who(request)
     if not who:
         return JSONResponse({"detail": "log in first"}, 401)
-    return {**who, "login": server_mode.auth_on(), "max_users": users.MAX_USERS}
+    return {**who, "login": server_mode.auth_on()}
 
 
-# ── Users page (admin only) ──
-def _users_page(me: str, msg: str = "", err: str = "") -> HTMLResponse:
-    e = escape
-    lst = users.listing()
-    rows = "".join(
-        f'<div class="u"><div><b>{e(x["name"])}</b><span>{"admin · " if x["role"] == "admin" else ""}own desk + own Groww'
-        f'{" · you" if x["name"] == me else ""}</span></div>'
-        f'<form method="post" action="/admin/users"><input type="hidden" name="action" value="passwd"><input type="hidden" name="username" value="{e(x["name"])}">'
-        f'<input type="password" name="password" placeholder="new password" autocomplete="new-password"><button class="sm">Set</button></form>'
-        + ("" if x["role"] == "admin" else
-           f'<form method="post" action="/admin/users" onsubmit="return confirm(\'Remove {e(x["name"])}? Their login stops working; '
-           f'their desk data is kept on disk.\')"><input type="hidden" name="action" value="delete">'
-           f'<input type="hidden" name="username" value="{e(x["name"])}"><button class="sm red">Remove</button></form>')
-        + "</div>" for x in lst)
-    full = len(lst) >= users.MAX_USERS
-    body = (f"<h1>Users</h1><p>Up to {users.MAX_USERS} people. Each one gets their <b>own desk</b>: they connect their "
-            "<b>own Groww account</b>, and see only their own trades, P&amp;L and history. Everyone uses the same rules.</p>"
-            + (f'<div class="ok">{e(msg)}</div>' if msg else "") + (f'<div class="err">{e(err)}</div>' if err else "")
-            + rows
-            + (f"<p>All {users.MAX_USERS} places are used.</p>" if full else
-               '<h2>Add a user</h2><form method="post" action="/admin/users"><input type="hidden" name="action" value="add">'
-               '<input name="username" placeholder="username" autocapitalize="none" autocomplete="off">'
-               '<input type="password" name="password" placeholder="password (8+ characters)" autocomplete="new-password">'
-               '<button>Add user</button></form>')
-            + '<a class="btn alt" href="/">Back to my desk</a>')
-    extra = ("<style>.u{background:#2c2c2e;border-radius:14px;padding:10px 12px;margin:8px 0}.u>div b{font-size:16px}"
-             ".u>div span{color:#98989f;font-size:12px;margin-left:8px}.u form{display:flex;gap:8px;align-items:center;margin:6px 0 0}"
-             ".u input{margin:0;padding:8px 10px;background:#3a3a3c}button.sm{width:auto;margin:0;padding:8px 14px}"
-             "button.red{background:#ff453a}h2{font-size:17px;margin:18px 0 4px}.ok{color:#30d158;font-size:14px}</style>")
-    return HTMLResponse(server_mode.PAGE.format(title="Users", body=extra + body), 400 if err else 200)
-
-
-def _admin(request: Request):
-    who = _who(request)
-    if not who:
-        return None, RedirectResponse("/login", 303)
-    if who["role"] != "admin":
-        return None, JSONResponse({"detail": "only the desk admin can do this"}, 403)
-    return who, None
-
-
-@app.get("/admin/users", response_class=HTMLResponse)
-def admin_users(request: Request):
-    who, deny = _admin(request)
-    return deny or _users_page(who["name"])
-
-
-@app.post("/admin/users", response_class=HTMLResponse)
-async def admin_users_post(request: Request):
-    who, deny = _admin(request)
-    if deny:
-        return deny
-    me = who["name"]
-    f = await server_mode.form(request)
-    act, name, pw = f.get("action"), str(f.get("username", "")).strip(), str(f.get("password", ""))
-    if act in ("add", "passwd"):
-        if not users.any_users():
-            return _users_page(me, err="Create your own admin login first (Terminal: .venv/bin/python -m app.users add --admin).")
-        if act == "add" and users.get(name):
-            return _users_page(me, err="That username exists.")
-        if act == "passwd" and not users.get(name):
-            return _users_page(me, err="No such user.")
-        err = users.check_new(name, pw) or users.set_user(name, pw, "user" if act == "add" else None)
-        if err:
-            return _users_page(me, err=err)
-        await sync_desks()
-        if act == "add":
-            return _users_page(me, msg=f"Added {name}. Their desk is starting. Give them the username and password yourself; "
-                                       "they log in and click Connect Groww with their own Groww account.")
-        return _users_page(me, msg=f"Password changed for {name}" + (": log in again." if name == me else "."))
-    if act == "delete":
-        err = users.delete(name)
-        if not err:
-            await sync_desks()
-        return _users_page(me, msg="" if err else f"Removed {name}.", err=err or "")
-    return _users_page(me, err="Unknown action.")
-
-
-# ── static files: through the desk once logged in (so each instrument's pages say its name), else plain ──
 @app.get("/static/{fp:path}")
 async def static_files(fp: str, request: Request):
     if _who(request):
@@ -432,6 +327,7 @@ QUOTES_MCX = [
 
 # user, 2026-12-11: latest commodity headlines while MCX is the only market open. Display only (reading), never used by the
 # desk's rules or signals. Google News RSS, refreshed every 30 min in the background; nothing about the user is sent.
+EQUITY_TOPICS = [("📈", "Nifty", "Nifty 50 stock market"), ("🏦", "Bank Nifty", "Bank Nifty"), ("📊", "Sensex", "Sensex BSE")]
 NEWS_TOPICS = [("🛢️", "Natural gas", "natural gas prices MCX OR Henry Hub"), ("🥇", "Gold", "gold price India"), ("🥈", "Silver", "silver price India")]
 NEWS: dict = {"at": 0.0, "items": {}}
 TIP_WORDS = ("buy", "sell", "stock to", "stocks to", "(nyse", "(nasdaq", "(otc", "target price", "should you", "invest in")
@@ -444,7 +340,7 @@ async def news_loop():
         out = {}
         try:
             async with httpx.AsyncClient(timeout=8, headers={"User-Agent": "options-desk/1.0"}, follow_redirects=True) as c:
-                for _, label, q in NEWS_TOPICS:
+                for _, label, q in EQUITY_TOPICS + NEWS_TOPICS:
                     r = await c.get("https://news.google.com/rss/search", params={"q": f"{q} when:2d", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
                     rows = []
                     for it in ET.fromstring(r.content).iter("item"):
@@ -473,15 +369,20 @@ def _ago(ts: float) -> str:
     return "" if not ts else f"{m} min ago" if m < 60 else f"{m // 60} h ago" if m < 1440 else f"{m // 1440} d ago"
 
 
-def _news_html() -> str:
+def _news_html(mode: str) -> str:
+    """User, 2026-12-11: news follows the market: commodity headlines in commodity time (only MCX open), NSE/BSE
+    headlines otherwise (market open, before the open, nights and weekends). Reading only."""
+    mcx = mode == "mcx"
+    topics = NEWS_TOPICS if mcx else EQUITY_TOPICS
     cols = []
-    for icon, label, _ in NEWS_TOPICS:
+    for icon, label, _ in topics:
         rows = NEWS["items"].get(label) or []
         li = "".join(f'''<a class="nw" href="{escape(x["link"])}" target="_blank" rel="noopener noreferrer">{escape(x["title"])}
           <span>{escape(x["src"])}{" · " + _ago(x["ts"]) if x["ts"] else ""}</span></a>''' for x in rows) or '<div class="nw none">No fresh headlines right now.</div>'
         cols.append(f'<div class="ncol"><div class="nh">{icon} {label}</div>{li}</div>')
-    return f'''<h2>🗞️ Commodity news</h2><p class="sub">Latest headlines on natural gas, gold and silver, for reading only: the desk
-never trades on news. From Google News, refreshed every 30 minutes.</p><div class="news">{"".join(cols)}</div>'''
+    head = ("🗞️ Commodity news", "natural gas, gold and silver") if mcx else ("🗞️ Market news", "Nifty, Bank Nifty and Sensex")
+    return f'''<h2>{head[0]}</h2><p class="sub">Latest headlines on {head[1]}, for reading only: the desk never trades on
+news. From Google News, refreshed every 30 minutes.</p><div class="news">{"".join(cols)}</div>'''
 
 
 def _phase(items: list[dict], n) -> dict:
@@ -686,7 +587,7 @@ padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span
 {f'<div class="err">{escape(err)}</div>' if err else ''}
 <form method="post" action="/home"><div class="grid">{''.join(cards)}</div>
 <button class="go">Open selected desks →</button></form>
-{_news_html() if ph["mode"] == "mcx" else ""}
+{_news_html(ph["mode"])}
 <section class="risk">
   <div class="box"><h3>⚠️ F&amp;O is high risk: SEBI's own numbers</h3>
   <div class="stat"><div><b>87.7%</b><span>of individual F&amp;O traders lost money in FY 2025–26</span></div>
@@ -700,7 +601,7 @@ padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span
   <li>Review every trade in the journal.</li></ul>
   <p class="src">Rules don't guarantee profit; they keep losses small enough to stay in the game.</p></div>
 </section>
-<div class="foot">Options Desk · signals from your own rules on Groww data · not investment advice · <a href="/logout">Log out</a></div>
+<div class="foot">Options Desk · signals from your own rules on Groww data · not investment advice</div>
 </div></body></html>"""
     return HTMLResponse(page, 400 if err else 200)
 
