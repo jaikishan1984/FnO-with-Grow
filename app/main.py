@@ -1610,7 +1610,7 @@ def day_info(t: float, rules: dict) -> dict:
         expiry_day = str(d) == str(exp)
     else:
         expiry_day = d.weekday() == rules.get("option", {}).get("expiry_weekday", 1)
-    return {"date": str(d), "label": d.strftime("%a, %-d %b %Y"), "expiry_day": expiry_day, "expiry": str(exp) if exp else None}
+    return {"date": str(d), "label": f"{d:%a}, {d.day} {d:%b %Y}", "expiry_day": expiry_day, "expiry": str(exp) if exp else None}
 
 
 def day_levels(t: float) -> dict | None:
@@ -1628,7 +1628,7 @@ def day_levels(t: float) -> dict | None:
     orm = int(load("rules.yaml").get("orb_minutes", 20))
     orb = [b for b in tb if b["t"] < tb[0]["t"] + orm * 60] if tb else []
     done = bool(tb) and t >= tb[0]["t"] + orm * 60
-    return {"prev_day": pd.strftime("%a %-d %b"), "prev_high": max(b["h"] for b in pb), "prev_low": min(b["l"] for b in pb),
+    return {"prev_day": f"{pd:%a} {pd.day} {pd:%b}", "prev_high": max(b["h"] for b in pb), "prev_low": min(b["l"] for b in pb),
             "prev_close": pb[-1]["c"], "today_open": tb[0]["o"] if tb else None,
             "range_high": max(b["h"] for b in orb) if orb else None, "range_low": min(b["l"] for b in orb) if orb else None,
             "range_done": done, "range_label": f"{inst.label(_hm(tb[0]['t']))}–{inst.label(_hm(tb[0]['t'] + orm * 60))}" if tb else ""}
@@ -1963,7 +1963,7 @@ def trades_payload(t: float) -> dict:
             {"name": FH_NAME, "verdict": fh.get("verdict") or "⏳ forming"} if fh and r["in"] < FH_END else None)
         r.pop("sig", None)
     c5 = [b for b in (S["candles"].get("5m") or []) if ist_date(b["t"]) == day and b["t"] <= t]
-    return {"date": datetime.fromtimestamp(t, IST).strftime("%a, %-d %b %Y"), "at": _hm(t), "rows": tl["rows"],
+    return {"date": (lambda d: f"{d:%a}, {d.day} {d:%b %Y}")(datetime.fromtimestamp(t, IST)), "at": _hm(t), "rows": tl["rows"],
             "totals": {k: tl[k] for k in ("all", "taken", "missed", "watched")}, "not_taken": tl.get("not_taken", []),
             "hours": inst.info()["hours"], "day_verdict": day_verdict(t, rules, tl, hb, fh), "candles": [{"t": b["t"], "c": b["c"], "h": b["h"], "l": b["l"]} for b in c5]}
 

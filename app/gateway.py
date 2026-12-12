@@ -499,7 +499,7 @@ def _hero(hello: str, name: str, n, ph: dict | None = None) -> str:
     dots = "".join(f'<button type="button" aria-label="Thought {k + 1}"></button>' for k in range(len(QUOTES_SHOWN)))
     return f"""<section class="hero">
   <div class="glow g1"></div><div class="glow g2"></div>
-  <div class="date">{n:%A, %-d %B %Y · %H:%M} IST</div>
+  <div class="date">{n:%A}, {n.day} {n:%B %Y · %H:%M} IST</div>
   <h1>{hello}{who}.</h1>
   <p class="lead">{lead}</p>
   <div class="car" id="car"><div class="track" id="track">{slides}</div>

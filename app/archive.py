@@ -83,7 +83,7 @@ def _brief(day: str, a: dict) -> dict:
     tk, wt, ms = tot.get("taken") or {}, tot.get("watched") or {}, tot.get("missed") or {}
     dv = a.get("day_verdict") or {}
     d = date.fromisoformat(day)
-    return {"date": day, "label": d.strftime("%a %-d %b"), "weekday": d.strftime("%a"),
+    return {"date": day, "label": f"{d:%a} {d.day} {d:%b}", "weekday": d.strftime("%a"),
             "verdict": dv.get("verdict"), "kind": dv.get("kind"),
             "counted": tk.get("trades", 0), "wins": tk.get("wins", 0), "losses": tk.get("losses", 0),
             "net": tk.get("net", 0), "net_after": tk.get("net_after", 0),

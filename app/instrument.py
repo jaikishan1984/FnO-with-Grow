@@ -77,7 +77,7 @@ def session(t: float) -> dict:
     # user, 2026-12-11: Start/Stop/Paper/Live only from PREOPEN_MIN before the open until the close; off hours = nothing to do
     pre = not is_open and 0 < (nxt - n).total_seconds() <= PREOPEN_MIN * 60
     # user, 2026-12-11: always the day AND date ("Monday 14 Dec"), never just a time, so nobody wonders which day
-    day = d.strftime("%A %-d %b")
+    day = f"{d:%A} {d.day} {d:%b}"
     when = f"today, {day}" if d == n.date() else f"tomorrow, {day}" if d == n.date() + timedelta(days=1) else day
     if is_open:
         status = f"Open now · closes {_ampm(close)}" + (" today (expiry day)" if exp_day else "")
