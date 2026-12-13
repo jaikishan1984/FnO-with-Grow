@@ -259,7 +259,10 @@ only mode + lots; sl/target units are points.
 TRADE POP-UP (user, 2026-12-13: "we don't want to miss a trade if the automatic order fails"): every COUNTED trade the desk
 takes pops up on the desk page (static/tradepop.js, fed by `trade_alerts` + `feed_alert` in /api/state, app/main.py):
 🟢 CALL SIDE · BUY CE (green) / 🔴 PUT SIDE · BUY PE (red), strike, expiry + Groww symbol, buy premium, stop loss ₹ (pts),
-target ₹ (pts + why), lots × lot size, Copy order, sound + flashing tab title, plus a Mac notification (`_notify`).
+target ₹ (pts + why), lots × lot size, Copy order, plus a Mac notification (`_notify`). User 2026-12-13 (2): NO flashing
+(no tab-title blink, no blinking bar, card rebuilt only when its text changes); ✕ close button; a pop-up once shown stays
+until closed (even if the trade closes or data comes back); continuous alarm (square-wave burst every 1.3 s) until closed;
+if the browser blocks audio the card says "click here once" (first click anywhere unlocks it).
 Order status per trade: placed (Groww took it) · manual (Live ON but failed / skipped / not sent within 30 s, or the SELL
 failed 3×: blinking red "PLACE IT MANUALLY") · pending · paper. EXIT pop-up when a trade closes ("if you bought it by hand,
 SELL now"); "Groww data stopped" pop-up when market data stops in market hours (no token, desk error, no data > 90 s).

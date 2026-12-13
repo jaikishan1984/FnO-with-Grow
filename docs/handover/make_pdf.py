@@ -117,7 +117,7 @@ S.append(PageBreak())
 # ── PAGE 2 ─────────────────────────────────────────────────────────────────────────────────────────────────────
 S += [P("6. If the automatic order fails: the TRADE POP-UP", h2),
       P("Groww can go down, the login can expire, the internet can drop, or Groww can reject an order. So <b>every trade the "
-        "desk takes pops up on the screen</b> (with a sound, a flashing browser tab and a Mac notification), with everything "
+        "desk takes pops up on the screen</b> and <b>stays there with a continuous alarm sound until you close it</b> (X at the top right, or the button), plus a Mac notification, with everything "
         "needed to place it yourself in the Groww app:")]
 pop = table([[P("<font color='#ffffff'><b>GREEN header = CALL SIDE · BUY CE</b></font>", ParagraphStyle("g", parent=cell, alignment=TA_CENTER)),
               P("<font color='#ffffff'><b>RED header = PUT SIDE · BUY PE</b></font>", ParagraphStyle("r", parent=cell, alignment=TA_CENTER))]],
@@ -126,14 +126,14 @@ pop.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, 0), GREEN), ("BACKGROUND", (
 S += [Spacer(1, 2), pop, Spacer(1, 2),
       table([["The pop-up shows", "", "The coloured bar at the bottom tells you what to do", ""],
              ["Strike", "e.g. NIFTY 15 Dec 26350 CE + Groww symbol", "<font color='#1f9d4c'><b>Placed</b></font>", "Groww took the order. Nothing to do."],
-             ["Buy at", "the premium the desk used", "<font color='#d93025'><b>PLACE IT MANUALLY</b></font> (blinking red)",
+             ["Buy at", "the premium the desk used", "<font color='#d93025'><b>PLACE IT MANUALLY</b></font> (red)",
               "Live is ON but the order failed / was skipped / not sent in 30 s. <b>Buy it yourself now</b> in Groww, then set the same stop and target."],
              ["Stop loss", "₹ price and points (red)", "<b>Paper</b>", "Live is OFF: the desk only practises. Place it yourself only if you want it real."],
              ["Target", "₹ price, points, and why (green)", "<b>Pending</b>", "Being sent to Groww; wait a few seconds."],
              ["Quantity", "lots × 65", "", ""]],
             [22 * mm, 56 * mm, 38 * mm, 64 * mm])]
 S[-1].setStyle(TableStyle([("SPAN", (0, 0), (1, 0)), ("SPAN", (2, 0), (3, 0))]))
-S += B(["<b>Copy order</b> copies the whole order as one line. <b>Got it / I placed it</b> closes the pop-up.",
+S += B(["<b>Copy order</b> copies the whole order as one line. <b>X (top right), Got it or I placed it</b> closes the pop-up and stops the sound. If the browser blocks sound, the pop-up says so: click it once.",
         "<b>EXIT pop-up:</b> when the desk closes a trade it pops “EXIT · SELL …”. If you bought by hand, <b>sell it in Groww then</b>.",
         "<b>“Groww data stopped” pop-up</b> (orange): the desk can't see the market (login expired, error, or no data for 90 s), "
         "so it <b>cannot find new trades</b>. Click Authorize with Groww again and watch NIFTY in the Groww app.",
