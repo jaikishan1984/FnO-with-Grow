@@ -523,7 +523,8 @@ const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);c
 
 # user, 2026-12-11: tease the next segments (not built): Crypto and Forex, "coming soon".
 # Home page sections switched off in the UI (user, 2026-12-13). The code stays: set True to show again.
-HOME_SHOW = {"soon": False, "news": False, "risk": False}
+# hero = date, greeting, thought carousel and "My promise for today"; status = the market open/closed card.
+HOME_SHOW = {"hero": False, "status": False, "soon": False, "news": False, "risk": False}
 
 SOON_HTML = """<h2>🚀 New markets are coming</h2><p class="sub">We're building the next desks with the same discipline: your rules,
 a stop on every trade.</p><div class="soon">
@@ -609,7 +610,13 @@ background:linear-gradient(90deg,#ffd60a,#30d158)}}
 .tags{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}}
 .tags span{{background:#1c1c1e;border:1px solid #2c2c2e;border-radius:999px;padding:7px 14px;font-size:13px;color:#e5e5ea}}
 h2{{font-size:20px;margin:30px 0 4px}} .sub{{color:#8e8e93;font-size:14px;margin:0 0 12px}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}}
+.grid{{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}}
+.pick{{text-align:center;margin:36px 0 22px}} .pick h1{{margin:0 0 6px;font-size:clamp(34px,5vw,52px);letter-spacing:-.04em;line-height:1.05}}
+.pick .sub{{font-size:16px}}
+.grid .card{{min-height:230px;padding:26px 26px 22px;border-radius:28px}} .grid .card .nm{{font-size:30px;letter-spacing:-.02em}}
+.grid .card .price{{font-size:20px;margin:4px 0 14px}} .grid .card .mk{{font-size:16px}} .grid .card .hr{{font-size:14px}}
+.grid .card .tick{{top:22px;right:22px;width:34px;height:34px;font-size:18px}}
+@media(max-width:600px){{.grid{{grid-template-columns:1fr}}.grid .card{{min-height:160px}}}}
 .card.paused{{opacity:.4;cursor:default;pointer-events:none}}
 .card{{position:relative;display:block;background:#1c1c1e;border:2px solid #2c2c2e;border-radius:20px;padding:16px 16px 14px;cursor:pointer;transition:.15s}}
 .card:hover{{border-color:#48484a;transform:translateY(-1px)}}
@@ -668,10 +675,10 @@ padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span
 @media(max-width:720px){{.news{{grid-template-columns:1fr}}}}
 @media(max-width:720px){{.hero{{padding:30px 20px 24px}}.slide{{grid-template-columns:1fr;gap:16px;padding:18px 18px 40px}}.art{{height:130px}}.risk{{grid-template-columns:1fr}}}}
 </style></head><body><div class="wrap">
-{_hero(hello, name, n, ph)}
-{_status_html(ph)}
-<h2>Which desks do you want to trade today?</h2>
-<p class="sub">Tick one or more. Only these show on screen; change it any time with the 🏠 Choose desks button.</p>
+{_hero(hello, name, n, ph) if HOME_SHOW["hero"] else ""}
+{_status_html(ph) if HOME_SHOW["status"] else ""}
+<div class="pick"><h1>Choose your desk</h1>
+<p class="sub">Tick one or more to start with. Change it any time with the 🏠 Choose desks button.</p></div>
 {f'<div class="err">{escape(err)}</div>' if err else ''}
 <form method="post" action="/home"><div class="grid">{''.join(cards)}{''.join(paused_cards)}</div>
 <button class="go">Open selected desks →</button></form>
