@@ -9,7 +9,7 @@
 # Ops:      gt | lt | gte | lte | cross_above | cross_below | rising | falling  (rising/falling need no b)
 # Every condition names its timeframe (5m or 15m). Evaluated on CLOSED candles only.
 # ─────────────────────────────────────────────────────────────────────────────
-name: v8-no-room-sr-vwap   # 2026-12-11 (user): room rule removed; + 9:15–9:35 support/resistance price action; + VWAP trend pullback
+name: s05   # 2026-12-13 (user): rule set S05 from the 6-month Groww study (docs/NIFTY_rule_combinations_6m.xlsx, tab 12)
 underlying: NIFTY
 entry_timeframe: 5m          # R13: trade is placed on the 5-min; 15-min gives context
 
@@ -38,7 +38,7 @@ choppy_day: {enabled: false, at: "10:30", candles: 15, min_efficiency: 0.35}
 # trading only the bias side hit +20 before −25 in 24/30 (80.0%) vs 26/32 (81.2%) without the filter.
 # MOVE ROOM (user, 2026-12-08: "only when NIFTY can easily move 40–50 points from here"): room_up / room_down =
 # how far NIFTY can still go today if it makes its average daily range of the last adr_days sessions
-# (CALL: today's low + ADR − close; PUT: close − (today's high − ADR)). Every setup needs ≥ 100 points.
+# (CALL: today's low + ADR − close; PUT: close − (today's high − ADR)). S05: every setup needs ≥ 100 points.
 # Tested on 41 days, first signal per day: NIFTY +28 before −25 in 17/21 = 81% (train 10/13, test 7/8),
 # vs 22/32 = 69% without it.
 move_room: {adr_days: 10, min_days: 5}
@@ -54,140 +54,105 @@ opening:                     # R3: 1st candle 09:15–09:30, 2nd 09:30–09:40
 orb_minutes: 20               # user, 2026-12-11: day range = 9:15–9:35 (high = resistance, low = support)
 supertrend: {period: 10, multiplier: 3}
 
-# ─── SETUPS ─────────────────────────────────────────────────────────────────────────────────────
-# Chosen 2026-12-08 by testing on Groww's own 5-min history (41 trading days, 7 Oct – 8 Dec 2026), scored as
-# "does NIFTY reach +20 points before −25" on the FIRST signal of each day, 09:20–12:15. Tuned on the first 28 days
-# and checked on the 13 unseen days. Results (index points; option-chain rules R4–R8 can't be replayed, no OI history):
-#   A trend pullback ........ 14/17 days hit +20 (82%)   B opening-range breakout ... 13/15 (87%)
-#   A or B (first per day) .. 19/22 (86%), no trade on 19 of 41 days, average +13.9 NIFTY pts per trade
-#   your sheet's 7 rules .... 15/24 (62%)                strength meter ≥ 9/12 alone . 19/41 (46%) → display only
-# Small sample, picked from many combinations: expect the live hit rate to be LOWER. Paper-trade before trusting it.
-# `optional: true` (user, 2026-12-08): MACD and volume are shown but never block an entry; every other condition must pass.
+# ─── SETUPS: RULE SET S05 ────────────────────────────────────────────────────────────────────────
+# User, 2026-12-13. Chosen from 523,264 combinations on 120 Groww days (22 Jun – 11 Dec 2026, 5-min), see
+# docs/NIFTY_rule_combinations_6m.xlsx (tab "S05 …") and docs/NIFTY_C143_S05_blend.xlsx.
+# Setups P3 + SRR + SRB + A + B + SC, every one with room ≥ 100 (RM); entries 09:35–14:30; one trade at a time.
+# Tested with: strike delta ≈ 0.55, stop −25 option pts, chart target (+20…+60). Result: 256 trades, 138 targets
+# (54%), ≈ ₹88k per lot after charges, worst drawdown −₹7.3k, profit in all 7 months. Premiums were Black-Scholes
+# estimates; the % stop/target below were NOT part of that test. On the first signal of a candle the earlier setup
+# in this list wins. Removed vs the 11 Dec file: P1 trend dip, VWAP trend, C strong trend
+# (old file: data/research/rules.before-2026-12-13.yaml).
 setups:
-  # ── 2026-12-09 RESEARCH v6 (user: ATM/ITM ≤ 200 deep, fastest to +20, premium ≤ ₹250, exits +20 / −20 OPTION pts) ─
-  # 60 Groww days (10 Sep – 9 Dec 2026, 5m). Entries 09:35–14:00, every day, one trade at a time. With the ₹250 cap
-  # the fastest strike is ≈ 200 ITM Mon/Tue, 150 ITM Fri, 100 ITM Wed/Thu (+20 option pts ≈ NIFTY +24/+20/+30/+33).
-  #   P1 (strong candle) or P3: 44/64 = 69% (blocks 61%, 71%, 72%), trades on 36 of 60 days, net ≈ +500 option pts.
-  #   Old counter-candle P1 or P3 with the same 1:1 exits: 52/81 = 64%.  A/B/C (below, off).  P2 dropped (~50%).
-  #   Option-chain rules R4–R6 also apply live (not in the test). `until`: last counted entry. Script: research/v6.py
-
-  # P1 STRONG CANDLE: strong RSI that has started to cool, MACD not stretched, and this candle is a STRONG candle
-  # in the trade's direction (≥ 30 NIFTY pts). Rare (1 in 60 days); P3 does most of the work.
-  - id: trend_dip_ce
-    side: CE
-    until: "14:30"
-    all:
-      - {tf: 5m, op: gte, a: rsi_14,  b: 62.98}      # (room rule removed 2026-12-11, user)      # strong up momentum …
-      - {tf: 5m, op: lte, a: rsi_chg, b: -1.45}      # … that is cooling (RSI down ≥1.45 over 2 candles)
-      - {tf: 5m, op: lte, a: macd_atr, b: 0.21}      # MACD histogram not stretched (≤ 0.21 ATR)
-      - {tf: 5m, op: gte, a: body,    b: 30}         # user, 2026-12-09: a STRONG green candle (close − open ≥ 30 pts)
-
-  - id: trend_dip_pe
-    side: PE
-    until: "14:30"
-    all:
-      - {tf: 5m, op: lte, a: rsi_14,  b: 37.02}
-      - {tf: 5m, op: gte, a: rsi_chg, b: 1.45}
-      - {tf: 5m, op: gte, a: macd_atr, b: -0.21}
-      - {tf: 5m, op: lte, a: body,    b: -30}        # a STRONG red candle (open − close ≥ 30 pts)
-
-  # P3 CALM PULLBACK: Supertrend with you, previous candle touched EMA 9, this candle resumes the trend, and it is a
-  # calm candle (range ≤ 0.79 ATR); day not already stretched (room ≤ 210 = some of the day's range is used).
+  # P3 CALM PULLBACK: trend with you, a dip to EMA 9, a calm candle that resumes the trend
   - id: calm_pullback_ce
     side: CE
     until: "14:30"
     all:
-      - {tf: 5m, op: gt,  a: supertrend_dir, b: 0}
-      - {tf: 5m, op: gt,  a: pullback, b: 0}
-      - {tf: 5m, op: lte, a: range_atr, b: 0.79}
+      - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
+      - {tf: 5m, op: gt,  a: supertrend_dir, b: 0}     # Supertrend up
+      - {tf: 5m, op: gt,  a: pullback, b: 0}           # previous candle touched EMA 9, this one green & above its high
+      - {tf: 5m, op: lte, a: range_atr, b: 0.79}       # a calm candle (range ≤ 0.79 ATR)
 
+  # P3 mirrored
   - id: calm_pullback_pe
     side: PE
     until: "14:30"
     all:
+      - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
       - {tf: 5m, op: lt,  a: supertrend_dir, b: 0}
       - {tf: 5m, op: lt,  a: pullback, b: 0}
       - {tf: 5m, op: lte, a: range_atr, b: 0.79}
 
-  # ── previous setups (A/B/C, 2026-12-08), switched off ────────────────────────────────────────────────────────────
-  # A — TREND PULLBACK: a clean trend, price dips to the 9 EMA, and the next candle resumes the trend.
-  # ── user, 2026-12-11: price action at the day range (9:15–9:35 high = resistance, low = support) ──
-  - id: sr_bounce_ce            # NIFTY comes back to support and a good GREEN candle holds it → CALL (toward resistance)
+  # SRR SUPPORT BOUNCE: NIFTY back at support and a good green candle holds it
+  - id: sr_bounce_ce
     side: CE
     until: "14:30"
     all:
-      - {tf: 5m, op: lte, a: sup_dist, b: 10}        # candle's low within 10 pts of the 9:15–9:35 low (or poked below)
-      - {tf: 5m, op: gt,  a: close, b: orb_low}      # …but closed back above support
-      - {tf: 5m, op: gte, a: body, b: 10}            # green candle, body ≥ 10 pts
-      - {tf: 5m, op: gte, a: close_pos, b: 0.7}      # closed in the top 30% of its range (buyers won the candle)
-  - id: sr_breakdown_pe         # support breaks with a good RED candle → PUT
+      - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
+      - {tf: 5m, op: lte, a: sup_dist, b: 10}         # low within 10 pts of the 9:15–9:35 low (support)
+      - {tf: 5m, op: gt,  a: close, b: orb_low}        # …but closed back above it
+      - {tf: 5m, op: gte, a: body, b: 10}              # green candle, body ≥ 10 pts
+      - {tf: 5m, op: gte, a: close_pos, b: 0.7}        # closed in the top 30% of its range
+
+  # SRR RESISTANCE REJECT: NIFTY at resistance and a good red candle rejects it
+  - id: sr_reject_pe
     side: PE
     until: "14:30"
     all:
-      - {tf: 5m, op: gte, a: open, b: orb_low}       # candle opened at/above support…
-      - {tf: 5m, op: lt,  a: close, b: orb_low}      # …and closed below it
-      - {tf: 5m, op: lte, a: body, b: -15}           # red candle, body ≥ 15 pts
-      - {tf: 5m, op: lte, a: close_pos, b: 0.3}      # closed in the bottom 30% of its range
-  - id: sr_reject_pe            # NIFTY reaches resistance and a good RED candle rejects it → PUT (toward support)
-    side: PE
-    until: "14:30"
-    all:
-      - {tf: 5m, op: lte, a: res_dist, b: 10}        # candle's high within 10 pts of the 9:15–9:35 high (or poked above)
-      - {tf: 5m, op: lt,  a: close, b: orb_high}     # …but closed back below resistance
+      - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
+      - {tf: 5m, op: lte, a: res_dist, b: 10}         # high within 10 pts of the 9:15–9:35 high (resistance)
+      - {tf: 5m, op: lt,  a: close, b: orb_high}       # …but closed back below it
       - {tf: 5m, op: lte, a: body, b: -10}
       - {tf: 5m, op: lte, a: close_pos, b: 0.3}
-  - id: sr_breakout_ce          # resistance breaks with a good GREEN candle → CALL
+
+  # SRB RESISTANCE BREAKOUT: resistance breaks with a good green candle
+  - id: sr_breakout_ce
     side: CE
     until: "14:30"
     all:
-      - {tf: 5m, op: lte, a: open, b: orb_high}
-      - {tf: 5m, op: gt,  a: close, b: orb_high}
+      - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
+      - {tf: 5m, op: lte, a: open, b: orb_high}       # opened at/below resistance…
+      - {tf: 5m, op: gt,  a: close, b: orb_high}       # …closed above it
       - {tf: 5m, op: gte, a: body, b: 15}
       - {tf: 5m, op: gte, a: close_pos, b: 0.7}
-  # ── user, 2026-12-11: VWAP trend pullback (classical trend-day entry, no room rule) ──
-  - id: vwap_trend_ce
-    side: CE
-    until: "14:30"
-    all:
-      - {tf: fut5m, op: gt, a: close, b: vwap}       # futures above VWAP: buyers in control today
-      - {tf: 5m,  op: gt, a: ema_9,  b: ema_15}      # EMAs stacked up
-      - {tf: 5m,  op: gt, a: ema_15, b: ema_20}
-      - {tf: 5m,  op: gt, a: supertrend_dir, b: 0}   # Supertrend up on 5 min and 15 min
-      - {tf: 15m, op: gt, a: supertrend_dir, b: 0}
-      - {tf: 5m,  op: gt, a: pullback, b: 0}         # dipped to EMA 9, then a green candle above the previous high
-  - id: vwap_trend_pe
-    side: PE
-    until: "14:30"
-    all:
-      - {tf: fut5m, op: lt, a: close, b: vwap}
-      - {tf: 5m,  op: lt, a: ema_9,  b: ema_15}
-      - {tf: 5m,  op: lt, a: ema_15, b: ema_20}
-      - {tf: 5m,  op: lt, a: supertrend_dir, b: 0}
-      - {tf: 15m, op: lt, a: supertrend_dir, b: 0}
-      - {tf: 5m,  op: lt, a: pullback, b: 0}
-  - id: trend_pullback_ce
-    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 71%)
-    side: CE
-    all:
-      - {tf: 5m,    op: gte, a: room_up, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
-      - {tf: 5m,    op: gt,  a: ema_9,  b: ema_15}          # EMAs stacked up: 9 > 15 > 20 (R15/R16)
-      - {tf: 5m,    op: gt,  a: ema_15, b: ema_20}
-      - {tf: 5m,    op: gt,  a: supertrend_dir, b: 0}       # Supertrend up on 5m and 15m (R14)
-      - {tf: 15m,   op: gt,  a: supertrend_dir, b: 0}
-      - {tf: fut5m, op: gt,  a: close,  b: vwap}            # futures above VWAP (buyers in control today)
-      - {tf: 5m,    op: gt,  a: macd_hist, b: 0, optional: true}   # MACD momentum up: OPTIONAL (shown, never blocks)
-      - {tf: fut5m, op: gte, a: vol_ratio, b: 1.2, optional: true} # futures volume ≥ 1.2× average: OPTIONAL
-      - {tf: 5m,    op: gte, a: adx,    b: 25}              # a real trend (ADX ≥ 25) …
-      - {tf: 5m,    op: gt,  a: pdi,    b: mdi}             # … pointing up (+DI > −DI)
-      - {tf: 5m,    op: gte, a: rsi_14, b: 55}              # momentum without being overbought (R17)
-      - {tf: 5m,    op: lte, a: rsi_14, b: 72}
-      - {tf: 5m,    op: gt,  a: pullback, b: 0}             # previous candle touched EMA 9, this one green & above its high
 
-  - id: trend_pullback_pe
-    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 71%)
+  # SRB SUPPORT BREAKDOWN: support breaks with a good red candle
+  - id: sr_breakdown_pe
     side: PE
+    until: "14:30"
     all:
-      - {tf: 5m,    op: gte, a: room_down, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
+      - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
+      - {tf: 5m, op: gte, a: open, b: orb_low}        # opened at/above support…
+      - {tf: 5m, op: lt,  a: close, b: orb_low}        # …closed below it
+      - {tf: 5m, op: lte, a: body, b: -15}
+      - {tf: 5m, op: lte, a: close_pos, b: 0.3}
+
+  # A TREND PULLBACK: clean trend, dip to EMA 9, next candle resumes it
+  - id: trend_pullback_ce
+    side: CE
+    until: "14:30"
+    all:
+      - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
+      - {tf: 5m,    op: gt,  a: ema_9,  b: ema_15}     # EMAs stacked up: 9 > 15 > 20
+      - {tf: 5m,    op: gt,  a: ema_15, b: ema_20}
+      - {tf: 5m,    op: gt,  a: supertrend_dir, b: 0}  # Supertrend up on 5m and 15m
+      - {tf: 15m,   op: gt,  a: supertrend_dir, b: 0}
+      - {tf: fut5m, op: gt,  a: close,  b: vwap}       # futures above VWAP
+      - {tf: 5m,    op: gt,  a: macd_hist, b: 0, optional: true}   # shown, never blocks
+      - {tf: fut5m, op: gte, a: vol_ratio, b: 1.2, optional: true} # shown, never blocks
+      - {tf: 5m,    op: gte, a: adx,    b: 25}         # a real trend…
+      - {tf: 5m,    op: gt,  a: pdi,    b: mdi}        # …pointing up
+      - {tf: 5m,    op: gte, a: rsi_14, b: 55}
+      - {tf: 5m,    op: lte, a: rsi_14, b: 72}
+      - {tf: 5m,    op: gt,  a: pullback, b: 0}        # dip to EMA 9, then a green candle above the prior high
+
+  # A mirrored
+  - id: trend_pullback_pe
+    side: PE
+    until: "14:30"
+    all:
+      - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
       - {tf: 5m,    op: lt,  a: ema_9,  b: ema_15}
       - {tf: 5m,    op: lt,  a: ema_15, b: ema_20}
       - {tf: 5m,    op: lt,  a: supertrend_dir, b: 0}
@@ -201,12 +166,12 @@ setups:
       - {tf: 5m,    op: lte, a: rsi_14, b: 45}
       - {tf: 5m,    op: lt,  a: pullback, b: 0}
 
-  # B — OPENING-RANGE TREND BREAKOUT: trend confirmed, price beyond the first 15 minutes' range, not over-stretched.
+  # B OPENING-RANGE BREAKOUT: trend confirmed, price beyond the opening range, not stretched
   - id: orb_breakout_ce
-    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 71%)
     side: CE
+    until: "14:30"
     all:
-      - {tf: 5m,    op: gte, a: room_up, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
+      - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
       - {tf: 5m,    op: gt,  a: ema_9,  b: ema_15}
       - {tf: 5m,    op: gt,  a: ema_15, b: ema_20}
       - {tf: 15m,   op: gt,  a: supertrend_dir, b: 0}
@@ -215,14 +180,15 @@ setups:
       - {tf: fut5m, op: gte, a: vol_ratio, b: 1.2, optional: true}
       - {tf: 5m,    op: gte, a: adx,    b: 25}
       - {tf: 5m,    op: gt,  a: pdi,    b: mdi}
-      - {tf: 5m,    op: gt,  a: close,  b: orb_high}        # above the opening range (R3 idea)
-      - {tf: 5m,    op: lte, a: ext_atr, b: 1.5}            # within 1.5 ATR of EMA 20 (don't chase)
+      - {tf: 5m,    op: gt,  a: close,  b: orb_high}   # above the opening range
+      - {tf: 5m,    op: lte, a: ext_atr, b: 1.5}       # within 1.5 ATR of EMA 20 (don't chase)
 
+  # B mirrored
   - id: orb_breakout_pe
-    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 71%)
     side: PE
+    until: "14:30"
     all:
-      - {tf: 5m,    op: gte, a: room_down, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
+      - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
       - {tf: 5m,    op: lt,  a: ema_9,  b: ema_15}
       - {tf: 5m,    op: lt,  a: ema_15, b: ema_20}
       - {tf: 15m,   op: lt,  a: supertrend_dir, b: 0}
@@ -234,57 +200,26 @@ setups:
       - {tf: 5m,    op: lt,  a: close,  b: orb_low}
       - {tf: 5m,    op: lte, a: ext_atr, b: 1.5}
 
-  # C — STRONG-TREND PULLBACK (added 2026-12-08 after the user spotted missed CE entries on a one-way trend day):
-  # like A but for runaway trends: ADX ≥ 30 and NO RSI / stretch cap (A and B skip overheated trends).
-  # Test, 41 days: A|B|C 27/33 hit +20 before −25 (82%) vs A|B 25/31 (81%). On 8 Dec it fires 10:20 (+20 next candle).
-  - id: trend_strong_ce
-    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 71%)
-    side: CE
-    all:
-      - {tf: 5m,    op: gte, a: room_up, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
-      - {tf: 5m,    op: gt,  a: ema_9,  b: ema_15}
-      - {tf: 5m,    op: gt,  a: ema_15, b: ema_20}
-      - {tf: 5m,    op: gt,  a: supertrend_dir, b: 0}
-      - {tf: 15m,   op: gt,  a: supertrend_dir, b: 0}
-      - {tf: fut5m, op: gt,  a: close,  b: vwap}
-      - {tf: 5m,    op: gte, a: adx,    b: 30}              # strong trend
-      - {tf: 5m,    op: gt,  a: pdi,    b: mdi}
-      - {tf: 5m,    op: gt,  a: pullback, b: 0}             # small dip to EMA 9, then a green candle above the prior high
-      - {tf: 5m,    op: gt,  a: macd_hist, b: 0, optional: true}
-      - {tf: fut5m, op: gte, a: vol_ratio, b: 1.2, optional: true}
-
-  - id: trend_strong_pe
-    enabled: false   # off 2026-12-09: 66% on 60 days at ≤200 ITM (P1/P3 below: 71%)
-    side: PE
-    all:
-      - {tf: 5m,    op: gte, a: room_down, b: 100}           # golden rule: NIFTY can still run ≥100 pts today (avg range)
-      - {tf: 5m,    op: lt,  a: ema_9,  b: ema_15}
-      - {tf: 5m,    op: lt,  a: ema_15, b: ema_20}
-      - {tf: 5m,    op: lt,  a: supertrend_dir, b: 0}
-      - {tf: 15m,   op: lt,  a: supertrend_dir, b: 0}
-      - {tf: fut5m, op: lt,  a: close,  b: vwap}
-      - {tf: 5m,    op: gte, a: adx,    b: 30}
-      - {tf: 5m,    op: gt,  a: mdi,    b: pdi}
-      - {tf: 5m,    op: lt,  a: pullback, b: 0}
-      - {tf: 5m,    op: lt,  a: macd_hist, b: 0, optional: true}
-      - {tf: fut5m, op: gte, a: vol_ratio, b: 1.2, optional: true}
-
-  # Your original sheet rules (R3, R14–R17), switched off: 62% in the same test. Set enabled: true to use them too.
+  # SC SHEET CONFLUENCE (R3, R14–R17): opening candles, Supertrend 5m+15m, EMAs, RSI
   - id: call_confluence
     side: CE
-    enabled: false
+    until: "14:30"
     all:
-      - {tf: 5m,  op: gt, a: opening_signal, b: 0}
+      - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
+      - {tf: 5m,  op: gt, a: opening_signal, b: 0}     # R3 opening candles say CALL
       - {tf: 5m,  op: gt, a: supertrend_dir, b: 0}
       - {tf: 15m, op: gt, a: supertrend_dir, b: 0}
       - {tf: 5m,  op: gt, a: close,  b: ema_20}
       - {tf: 5m,  op: gt, a: ema_9,  b: ema_15}
       - {tf: 5m,  op: gt, a: rsi_14, b: 50}
       - {tf: 5m,  op: rising, a: rsi_14}
+
+  # SC mirrored
   - id: put_confluence
     side: PE
-    enabled: false
+    until: "14:30"
     all:
+      - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
       - {tf: 5m,  op: lt, a: opening_signal, b: 0}
       - {tf: 5m,  op: lt, a: supertrend_dir, b: 0}
       - {tf: 15m, op: lt, a: supertrend_dir, b: 0}
@@ -316,12 +251,14 @@ strength:
 # (nearest weekly expiry). A setup that passes the price rules but fails any of these is shown
 # as "filtered" with the reason, and never becomes a tradeable signal.
 chain:
+  filter: false              # S05 (2026-12-13): R4–R6 are checked and shown on every signal but do NOT block it
+                             # (S05 was tested without them: Groww keeps no OI history). true = they block again.
   pcr:                       # R4  PCR = total Put OI / total Call OI
     put_below: 0.80          #     below 0.80 → PUT only
     call_above: 1.20         #     above 1.20 → CALL only
     no_trade_between: [1.00, 1.10]   # sideways → no trade
     scalp_between: [1.10, 1.20]      # scalping only (flagged on the signal)
-    scalp_points: 10         # user, 2026-12-09: PCR 1.10–1.20 = SCALP MODE, quick +10 / −10 option pts (1:1)
+    scalp_points: 0          # S05: off (was 10 = PCR 1.10–1.20 scalp ±10 option pts; needs filter: true)
     # 0.80–1.00 is not covered by the sheet → treated as neutral (doesn't block)
   oi_equal_band_pct: 5       # R5  buy the side with LOWER total OI; within 5% = "roughly equal" → no trade
   near_points: 60            # R6  CALL only within 60 pts of support (max Put OI); PUT within 60 of resistance (max Call OI)
@@ -331,10 +268,13 @@ chain:
   iv_band:                   # R7  ATM IV → strike band
     itm_below: 15
     otm_above: 20
-  strike_pick: fastest        # user, 2026-12-09: ATM or ITM (never OTM), ≤ max_itm_points deep, fastest to +20
-  max_move_for_target: 28    #   ITM strike (50/100/150… in) whose +premium_target_points need ≤ 28 NIFTY points
-  max_itm_strikes: 4         #   (Black-Scholes with Groww's live IV). R7 band is not used in this mode. "band" = old R7/R8.
-  max_itm_points: 200         # user, 2026-12-09: at most 200 pts in the money
+  strike_pick: delta         # S05: strike whose |delta| is closest to delta_target (Groww's delta, else Black-Scholes),
+  delta_target: 0.55         #   inside delta_min–delta_max, premium ≤ guardrails max_premium_per_unit_inr.
+  delta_min: 0.35            #   Other modes: fastest (ATM/ITM, fastest to +20), move (ITM only), band (R7/R8).
+  delta_max: 0.70
+  max_move_for_target: 28    # (fastest / move modes only)
+  max_itm_strikes: 4
+  max_itm_points: 200
   band_strikes: 2            # R8  candidates per band (e.g. ITM = 1–2 strikes in the money)
                              #     pick: highest delta + lowest theta + lowest OI (rank sum); never on cheapness
 
@@ -345,34 +285,48 @@ option:
   # R11: on expiry day OTM is never used (enforced in code)
 
 exits:
-  # User, 2026-12-08: TARGET = +20 points on the OPTION premium (minimum), not on the NIFTY index.
-  # Each trade shows how far NIFTY moved to give those 20 option points. Stop stays NIFTY −25 points.
-  # Tested on 41 days (index only, premium ≈ delta × NIFTY move): +20 option ≈ NIFTY +35–40 at ATM delta ~0.5
-  # → hit before the stop ~53–56% (was 81% with a NIFTY +20 target). Set target_on: index to go back.
-  mode: fixed                # fixed = the tested exit. structure = old R9/R20 (wall-based stop, 20 premium pts)
-  target_on: premium         # premium = option +premium_target_points · index = NIFTY +index_target_points
+  # ── S05 exits (user, 2026-12-13). Change them here or in the dashboard's ⚙ Settings; used from the next trade. ──
+  mode: fixed
+  target_on: premium
+  sl_on: premium
+  # Simple settings (user, 2026-12-13), also in the dashboard's ⚙ Settings. All in OPTION POINTS.
+  sl: {unit: points, value: 25}    # STOP LOSS: 25 option points under the entry premium
+  target:
+    unit: points
+    normal: 25                     # FIXED TARGET: +25 option points. Used on choppy / neutral days (and when the day trends
+                                   #   against the trade). On a TREND DAY with the trade the desk overrides it at runtime with
+                                   #   the first resistance on the option's own 5-min chart (swing high / today's high),
+                                   #   at least this far and at most trend_max; no level in range → this fixed target.
+    trend: chart
+    trend_max: 60                  #   farthest chart level used as a target (option points)
+  trend_day:
+    min_efficiency: 0.35           # trend day = NIFTY's net move 9:15 → signal candle ≥ 35% of the day's range,
+                                   #   in the trade's direction (CALL up, PUT down)
+  trailing:                        # TRAILING STOP, TREND-DAY trades only (choppy-day trades keep fixed target + stop)
+    enabled: false
+    points: 10                     # trail by 10 option pts: after +10 the stop moves to entry (no loss), then stays 10 pts
+                                   #   under the highest premium (never down); half of that after the first chart level.
+  # the old fixed-point keys, still used by the watch panel estimate and non-S05 setups
   premium_target_points: 20
-  index_target_points: 20    # used only when target_on: index
-  index_move_for_target: 28  # backtest (index only): NIFTY move that pays +20 on the ITM strike the desk picks
-  sl_on: premium               # user, 2026-12-09: stop in OPTION points (1:1 with the +20 target)
   premium_sl_points: 20
+  index_target_points: 20
   index_sl_points: 25
-  # R10 candle exits OFF for the tested setups (they cut winners before +20). Set true / 2 to bring them back.
-  engulfing_exit: false
+  engulfing_exit: false            # R10 candle exits off
   opposite_candles_exit: 0
-  square_off: "15:00"        # user, 2026-12-10: every open trade closed at 15:00 (guardrails square_off_at wins)
-  # used only when mode: structure
-  sl_buffer_points: 10
+  square_off: "15:00"              # every open trade closed at 15:00 (guardrails square_off_at wins)
   swing_lookback: 6
-  min_sl_points: 15
-  max_sl_points: 60
 
-# User, 2026-12-10: rules that start only AFTER a paper trade is entered (counted and watched), app/manage.py.
-# Target +30: pulse 1/5/15 min ALL on the trade's side AND the current hour trending its way (stop stays −20).
-# Early exit: after 15 min, if the 5- and 15-min pulse and the hour's trend are not with the trade and the premium
-# never got above +10, cut it at the current price. The pulse has no history, so this is tested live on paper.
-manage: {enabled: true, extend_target_points: 30, early_exit_after_min: 15, early_exit_max_gain: 10}
+# In-trade rules (pulse target +30 / early exit, app/manage.py): OFF for S05, which was tested without them.
+manage: {enabled: false, extend_target_points: 30, early_exit_after_min: 15, early_exit_max_gain: 10}
+
+# ── LOT SIZE (user, 2026-12-13; also in the dashboard's ⚙ Settings) ─────────────────────────────────────────────────────────────────────
+sizing:
+  mode: fixed                      # fixed = `lots` per trade · capital = as many WHOLE lots as your capital buys at the
+                                   #   entry premium, rounded down (2.5 → 2). Capital = today's Groww option-buy balance
+                                   #   (Live-page check), else guardrails capital_inr. Below one lot → trade skipped.
+                                   #   guardrails max_lots_per_trade still applies.
+  lots: 1                          # fixed mode: lots per trade (1 lot = Groww's lot size, NIFTY 65)
 
 backtest:
-  max_trades_per_day: 1      # the test scored the first signal of each day
+  max_trades_per_day: 1      # the old index-only backtester (rules.py)
   min_minutes_between_trades: 30

@@ -253,6 +253,28 @@
   .jlink i{font-style:normal;font-size:30px;color:var(--accent)}
   .jcount{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .jcount em{font-style:normal;font-size:13px;background:var(--panel2);border-radius:999px;padding:3px 10px}
+  /* settings pop-up (2026-12-13) */
+  .gear { font-size:13px; font-weight:600; padding:6px 14px; border-radius:999px; border:0; background:var(--panel2); color:var(--text); cursor:pointer; }
+  #setDlg { background:var(--panel); color:var(--text); border:none; border-radius:18px; padding:0; width:min(560px, 94vw); max-height:90vh; }
+  #setDlg::backdrop { background:rgba(0,0,0,.6); }
+  #setForm { padding:18px 20px; display:flex; flex-direction:column; gap:12px; }
+  .sethead { display:flex; align-items:center; justify-content:space-between; } .sethead h2 { margin:0; font-size:20px; }
+  .x { background:none; border:0; color:var(--mute); font-size:18px; cursor:pointer; }
+  .setsec { background:var(--panel2); border-radius:14px; padding:12px 14px; display:flex; flex-direction:column; gap:8px; }
+  .setsec h3 { margin:0; font-size:15px; } .setsec h4 { margin:6px 0 0; font-size:13px; color:var(--mute); font-weight:600; }
+  .setsec label { font-size:14px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .setsec input[type=number], .setsec select { background:#000; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:5px 8px; width:96px; font:inherit; }
+  .setsec select { width:auto; }
+  .setsec .sub { margin-left:26px; display:flex; flex-direction:column; gap:6px; }
+  .setsec .sub.off { opacity:.4; pointer-events:none; }
+  .radio.small { font-size:13px; }
+  .example { font-size:13px; color:var(--mute); }
+  .info { margin:0; font-size:12px; color:var(--mute); line-height:1.5; }
+  .today { font-size:13px; background:#000; border-radius:10px; padding:10px 12px; line-height:1.5; }
+  .today b.up { color:var(--up); } .today b.down { color:var(--down); } .today b.flat { color:var(--warn); }
+  .setfoot { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .setfoot .err { color:var(--down); } .setfoot .ok { color:var(--up); }
+  #setLive { color:var(--warn); font-size:13px; }
 </style>
 </head>
 <body>
@@ -276,7 +298,49 @@
       <span class="offnote" id="offnote" hidden></span>
     </div>
     <span class="who" id="who"></span>
+    <button id="setBtn" class="gear" title="Lot size, target and stop loss">⚙ Settings</button>
   </header>
+  <!-- user, 2026-12-13: settings pop-up (lot size, target, stop), saved into config/rules.yaml, no restart -->
+  <dialog id="setDlg">
+    <form method="dialog" id="setForm">
+      <div class="sethead"><h2>Settings</h2><button type="button" class="x" id="setClose" aria-label="Close">✕</button></div>
+      <p class="mute" id="setShared"></p>
+
+      <section class="setsec">
+        <h3>Lot size</h3>
+        <label class="radio"><input type="radio" name="mode" value="fixed"> Fixed · lots per trade
+          <input type="number" id="sLots" min="1" max="50" step="1"></label>
+        <label class="radio"><input type="radio" name="mode" value="capital"> Capital · as many whole lots as the capital buys</label>
+        <div class="example" id="sEx"></div>
+      </section>
+
+      <section class="setsec">
+        <h3>Target</h3>
+        <div class="today" id="sToday">…</div>
+        <label>Fixed target <input type="number" id="tNormal" min="1" step="1"> option points</label>
+        <p class="info">How it works: on a <b>choppy or neutral day</b> the trade books at the fixed target.
+          On a <b>trend day</b> in the trade's direction (NIFTY's move since 9:15 ≥ 35% of the day's range) the desk overrides it
+          at runtime with the <b>first resistance on that CE / PE option's own 5-min chart</b> (swing high or today's high),
+          at least the fixed target away; no level found → the fixed target. Decided when the trade opens.</p>
+      </section>
+
+      <section class="setsec">
+        <h3>Stop loss</h3>
+        <label><input type="number" id="slVal" min="1" step="1"> option points under the entry premium</label>
+      </section>
+
+      <section class="setsec">
+        <h3>Trailing stop loss</h3>
+        <label class="radio"><input type="checkbox" id="trOn"> Trail by <input type="number" id="trPts" min="1" step="1"> option points</label>
+        <p class="info">Trend-day trades only (choppy / neutral-day trades keep the fixed target and stop). After +trail points the stop
+          moves to the entry price (no loss), then stays that many points under the highest premium and never moves down; past the
+          first chart level it tightens to half. Unticked = the fixed stop loss above.</p>
+      </section>
+
+      <div class="warn" id="setLive" hidden></div>
+      <div class="setfoot"><span id="setMsg" class="mute"></span><button type="button" class="primary" id="setSave">Save</button></div>
+    </form>
+  </dialog>
   <!-- user, 2026-12-10: yesterday's high / close / low and today's open, right under the spot price -->
   <div class="livebanner" id="livebanner" hidden></div>
   <div class="levels" id="levels"></div>
@@ -341,5 +405,6 @@
   </details>
 </div>
 <script src="/static/app.js?v=20261211k"></script>
+<script src="/static/settings.js?v=20261213c"></script>
 </body>
 </html>

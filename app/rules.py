@@ -121,6 +121,33 @@ def validate(cfg: dict) -> list[str]:
                     errs.append(f"{s.get('id')}: unknown operand {v}")
     if not cfg.get("setups"):
         errs.append("no setups defined")
+    ex = cfg.get("exits") or {}
+    sl, tg = ex.get("sl"), ex.get("target")
+    if sl is not None and (not isinstance(sl, dict) or sl.get("unit") not in ("pct", "points")
+                           or not isinstance(sl.get("value"), (int, float)) or sl["value"] <= 0):
+        errs.append("exits.sl must be {unit: pct|points, value: > 0}")
+    if tg is not None:
+        if not isinstance(tg, dict) or tg.get("unit") not in ("pct", "points"):
+            errs.append("exits.target.unit must be pct or points")
+        else:
+            for k in ("normal", "trend_min", "trend_max", "trend_no_level"):
+                if k in tg and (not isinstance(tg[k], (int, float)) or tg[k] <= 0):
+                    errs.append(f"exits.target.{k} must be a number > 0")
+            if tg.get("trend", "chart") != "chart" and not isinstance(tg.get("trend"), (int, float)):
+                errs.append("exits.target.trend must be chart or a number")
+    tr = ex.get("trailing")
+    if tr is not None:
+        if not isinstance(tr, dict) or not isinstance(tr.get("enabled", False), bool):
+            errs.append("exits.trailing.enabled must be true or false")
+        else:
+            for k in ("points", "start", "distance", "step", "tight"):
+                if k in tr and (not isinstance(tr[k], (int, float)) or isinstance(tr[k], bool) or tr[k] <= 0):
+                    errs.append(f"exits.trailing.{k} must be a number of option points > 0")
+    sz = cfg.get("sizing") or {}
+    if sz.get("mode", "fixed") not in ("fixed", "capital"):
+        errs.append("sizing.mode must be fixed or capital")
+    if sz.get("mode", "fixed") == "fixed" and not (isinstance(sz.get("lots", 1), int) and sz.get("lots", 1) >= 1):
+        errs.append("sizing.lots must be a whole number ≥ 1")
     return errs
 
 

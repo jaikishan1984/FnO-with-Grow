@@ -123,7 +123,13 @@ CSV_DIR = ROOT / "data" / "instruments"   # one shared copy for every desk (22 M
 
 
 def keys() -> list[str]:
-    return [k for k in ORDER if k in ALL]
+    """Instruments whose desk runs (user, 2026-12-13: `enabled: false` in instruments.yaml = paused, NIFTY only for now)."""
+    return [k for k in ORDER if k in ALL and ALL[k].get("enabled", True)]
+
+
+def paused() -> list[str]:
+    """Instruments kept in instruments.yaml but switched off (shown greyed on the home page, no desk started)."""
+    return [k for k in ORDER if k in ALL and not ALL[k].get("enabled", True)]
 
 
 # ── the same rules, in this instrument's points ─────────────────────────────────────────────────────────────────
@@ -172,6 +178,14 @@ def rules(r: dict) -> dict:
         for k in ks:
             if isinstance(d.get(k), (int, float)) and not isinstance(d.get(k), bool):
                 d[k] = pts(d[k])
+    ex = r.get("exits") or {}
+    if isinstance(ex.get("sl"), dict) and ex["sl"].get("unit") == "points":   # S05 stop/target in option points (pct needs no scale)
+        ex["sl"]["value"] = pts(ex["sl"]["value"])
+    tg = ex.get("target") if isinstance(ex.get("target"), dict) else {}
+    if tg.get("unit") == "points":
+        for k in ("normal", "trend", "trend_min", "trend_max", "trend_no_level"):
+            if isinstance(tg.get(k), (int, float)) and not isinstance(tg.get(k), bool):
+                tg[k] = pts(tg[k])
     p = (r.get("chain") or {}).get("pcr") or {}
     if isinstance(p.get("scalp_points"), (int, float)):
         p["scalp_points"] = pts(p["scalp_points"])

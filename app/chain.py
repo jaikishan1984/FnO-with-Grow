@@ -186,11 +186,47 @@ def pick_itm_for_move(chain: dict, s: dict, side: str, cfg: dict, gain: float, m
     return best
 
 
+def pick_by_delta(chain: dict, s: dict, side: str, cfg: dict, max_premium: float | None) -> dict | None:
+    """Rule set S05 (user, 2026-12-13): the strike whose |delta| is closest to `delta_target` (0.55), inside
+    `delta_min`–`delta_max`, premium ≤ the guardrail cap. Groww's delta when it sends one, else Black-Scholes."""
+    from .groww_data import _bs
+    lo, hi, want = float(cfg.get("delta_min", 0.35)), float(cfg.get("delta_max", 0.70)), float(cfg.get("delta_target", 0.55))
+    spot, t = s["spot"], chain.get("asof") or time.time()
+    exp = chain.get("expiry") or s.get("expiry")
+    yrs = 1 / 365
+    if exp:
+        e = datetime.fromisoformat(str(exp)).replace(hour=inst.CLOSE[0], minute=inst.CLOSE[1], tzinfo=IST).timestamp()
+        yrs = max(e - t, 300) / (365 * 86400)
+    sgn = 1 if side == "CE" else -1
+    cands = []
+    for r in chain["rows"]:
+        leg = r[side]
+        if not leg.get("ltp") or (max_premium and leg["ltp"] > max_premium):
+            continue
+        d = leg.get("delta")
+        iv = leg.get("iv") or s.get("atm_iv")
+        if d is None and iv:
+            d = _bs(spot, r["strike"], yrs, iv / 100, side)["delta"]
+        if d is None or not lo <= abs(d) <= hi:
+            continue
+        cands.append({"strike": r["strike"], **leg, "delta": d, "itm_by": round(sgn * (spot - r["strike"])),
+                      "move_needed": None})
+    if not cands:
+        return None
+    best = min(cands, key=lambda c: (abs(abs(c["delta"]) - want), -abs(c["delta"])))
+    best = dict(best, abs_delta=abs(best["delta"]), abs_theta=abs(best.get("theta") or 0))
+    best["candidates"] = [{"strike": c["strike"], "ltp": c["ltp"], "delta": c["delta"], "theta": c.get("theta"),
+                           "oi": c.get("oi"), "itm_by": c["itm_by"]} for c in sorted(cands, key=lambda c: c["strike"])]
+    return best
+
+
 def pick_strike(chain: dict, s: dict, side: str, band: str, cfg: dict, max_premium: float | None) -> dict | None:
     """R8: inside the IV band pick highest |delta|, lowest |theta|, lowest OI (rank sum). Never pick on cheapness.
     strike_pick: move → pick_itm_for_move (ITM only, chosen by the NIFTY move needed for the premium target)."""
     if cfg.get("strike_pick") in ("move", "fastest"):
         return pick_itm_for_move(chain, s, side, cfg, cfg.get("premium_target_points", 20), max_premium)
+    if cfg.get("strike_pick") == "delta":
+        return pick_by_delta(chain, s, side, cfg, max_premium)
     step = cfg.get("strike_step", 50)
     n = cfg.get("band_strikes", 2)
     atm = s["atm"]

@@ -214,3 +214,45 @@ Dockerfile + deploy/setup.sh (Oracle Cloud Always Free Mumbai = deploy/ORACLE.md
 future Groww static IP; setup opens 80/443 in Oracle Ubuntu's iptables; also Google Cloud Always Free e2-micro, Docker + Caddy HTTPS on <ip>.sslip.io, data in
 /opt/desk-data). Guide: deploy/README.md. No python-multipart/cryptography (no 3.15 builds): forms parsed by hand,
 token file chmod 600 on the VM disk. Multi-user is NOT built (one desk = one Groww account).
+RULES S05 (user, 2026-12-13, supersedes v8 setups; Set 1 work (score/Fib/Greeks/chart exits, /backtest page, combo
+research) was REMOVED and kept only in `git stash` "backup 2026-12-13 …"; workbooks stay in docs/): setups P3 calm
+pullback, SRR sr_bounce_ce/sr_reject_pe, SRB sr_breakout_ce/sr_breakdown_pe, A trend_pullback, B orb_breakout, SC
+call/put_confluence, every one with room ≥ 100; P1, VWAP trend and C removed (old file data/research/rules.before-2026-12-13.yaml).
+Chosen from 523,264 combinations on 120 Groww days (docs/NIFTY_rule_combinations_6m.xlsx tab S05; blend check
+docs/NIFTY_C143_S05_blend.xlsx): 256 trades, 54% targets, ≈ ₹88k/lot, drawdown −₹7.3k, 7/7 months. The desk Engine with
+this rules.yaml fires on the same 1,236 setup candles as the study. `chain.filter: false` (R4–R6 shown, never block;
+scalp off), `chain.strike_pick: delta` (|delta| nearest 0.55 in 0.35–0.70, premium cap), manage (pulse +30 / early exit) off.
+EXITS (`app/exits.py`, `exits.sl` / `exits.target` / `exits.trend_day`): stop 25% of entry premium; target decided at
+entry: trend day WITH the trade (9:15→signal net ≥ 35% of the day's range, CALL up / PUT down) → first resistance on the
+option's own 5-min chart (swing high / today's high from catchup's cached contract candles) between +25% and +60%, none →
++25%; otherwise +25%. pct or points units. The % exits were NOT in the S05 test (it used −25 pts / chart target).
+LOTS (`sizing:` in rules.yaml): mode fixed (lots 1) or capital (whole lots capital_inr buys at the entry premium, floor,
+max_lots cap, 0 lots = trade skipped; capital_from groww = Live-page balance < 1 h old). Lots flow into live orders
+(live.py qty = lots × Groww lot); guardrails max_lots_per_trade still applies. BUY box and trade review show why.
+SETTINGS POP-UP (user, 2026-12-13): ⚙ Settings at the top right of the desk header (static/settings.js, `<dialog id=setDlg>`):
+Lot size (Fixed + lots / Capital + amount or Groww balance + max lots, with a live lot example), Target (unit % or pts;
+trend day: first CE/PE chart level with at least / at most / fallback, or a fixed number; choppy/neutral fixed target;
+trend-day threshold), Stop loss (% or pts). GET/POST /api/settings (`app/settings.py`) write ONLY those lines of
+config/rules.yaml (comments kept, validated, atomic) — one file for every instrument desk. The desk re-reads rules.yaml
+every tick: a save applies to the next trade, no restart; an open trade keeps its stop/target. The pop-up also shows
+"today so far" (TRENDY UP/DOWN / NEUTRAL / CHOPPY from 9:15 → live spot) and which target a new CALL / PUT would get now,
+refreshed every 10 s. Saves are journaled as `settings`; with Live ON the page asks to confirm.
+NIFTY ONLY (user, 2026-12-13): BANKNIFTY, SENSEX and NATURALGAS have `enabled: false` in config/instruments.yaml:
+`instrument.keys()` = enabled desks only, so the gateway starts just the NIFTY desk (ports stay fixed by ORDER index),
+tabs show NIFTY only, the home page shows the others greyed "⏸ Paused · NIFTY only for now". Their config, data
+(data/inst/<KEY>) and Live switch files are kept; set enabled: true and restart run.bat to bring one back.
+TRAILING STOP (user, 2026-12-13): `exits.trailing` {enabled, start 10, distance 10, step 5, tight 5} in option POINTS, a
+checkbox + fields in ⚙ Settings (default OFF). Only TREND-DAY trades (target from the chart/trend rule) trail; choppy /
+neutral-day trades keep the fixed target and stop. A trailing trade does not exit at the first chart level (T1, kept as
+`t1_premium`): stop → entry after +start, then `distance` under the highest premium in `step` steps (never down),
+`tight` under the high once T1 is passed; target = the trend_max ceiling. `exits.trail_update` runs in Desk.mark (live
+LTP, journaled as paper_update) and in the catch-up replay (5-min option candles: stop checked on the low, then trailed on
+the high). Exit reason "trailing stop (+x option pts)". LIVE: Groww's OCO keeps the original stop as a safety net; the
+trailing exit goes out as the desk's normal exit (cancel OCO + market SELL), so its price depends on the desk tick.
+SETTINGS SIMPLIFIED (user, 2026-12-13, supersedes the pop-up / sizing / trailing details above): pop-up = Lot size radio
+Fixed (lots per trade) | Capital (no fields: capital = today's Groww option-buy balance from the Live check, else guardrails
+capital_inr; whole lots, capped at guardrails max_lots_per_trade); Target = one "Fixed target" in option points (choppy /
+neutral day; trend day overrides it at runtime with the first CE/PE chart level, at least the fixed target, at most
+exits.target.trend_max 60) + an info text; Stop loss = option points only; Trailing = checkbox + "trail by N points"
+(exits.trailing {enabled, points}: no-loss after +N, then N under the high, step 1, N/2 after T1). rules.yaml sizing has
+only mode + lots; sl/target units are points.

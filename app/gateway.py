@@ -116,9 +116,10 @@ def _dirs(data, sec, inst: str):
 
 async def sync_desks() -> None:
     """Start one desk per instrument (once)."""
-    for n, k in enumerate(INSTS):
+    for k in INSTS:
         if k not in LEGACY:
             data, sec = _dirs(None, None, k)
+            n = instrument.ORDER.index(k)   # fixed port per instrument, whichever desks are enabled
             d = LEGACY[k] = Desk("local", PORT_BASE + 10 * n, data, sec, k)
             d.task = asyncio.create_task(d.run())
 
@@ -566,6 +567,9 @@ def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = N
           <div class="hr">{escape(ses.get('exchange') or '')} · {escape(ses.get('hours') or '')}</div>
           {'' if is_open else f'<div class="hr">{escape((ses.get("status") or "").replace("Off hours · not available to trade now · ", ""))}</div>'}
           <div class="ds {state[0]}">{escape(state[1])}</div>{warn}</label>""")
+    paused_cards = [f"""<div class="card paused"><div class="nm">{escape(instrument.ALL[k]['name'])}</div>
+          <div class="hr">{escape((instrument.ALL[k].get('exchange_hours') or {}).get('label', ''))}</div>
+          <div class="ds rest">⏸ Paused · NIFTY only for now</div></div>""" for k in instrument.paused()]
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Options Desk · Choose your desks</title><style>
 *{{box-sizing:border-box}} body{{margin:0;background:radial-gradient(1200px 600px at 15% -10%,#0f2a18 0,transparent 60%),
@@ -603,6 +607,7 @@ background:linear-gradient(90deg,#ffd60a,#30d158)}}
 .tags span{{background:#1c1c1e;border:1px solid #2c2c2e;border-radius:999px;padding:7px 14px;font-size:13px;color:#e5e5ea}}
 h2{{font-size:20px;margin:30px 0 4px}} .sub{{color:#8e8e93;font-size:14px;margin:0 0 12px}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}}
+.card.paused{{opacity:.4;cursor:default;pointer-events:none}}
 .card{{position:relative;display:block;background:#1c1c1e;border:2px solid #2c2c2e;border-radius:20px;padding:16px 16px 14px;cursor:pointer;transition:.15s}}
 .card:hover{{border-color:#48484a;transform:translateY(-1px)}}
 .card input{{position:absolute;opacity:0}} .card .tick{{position:absolute;top:14px;right:14px;width:26px;height:26px;border-radius:50%;
@@ -665,7 +670,7 @@ padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span
 <h2>Which desks do you want to trade today?</h2>
 <p class="sub">Tick one or more. Only these show on screen; change it any time with the 🏠 Choose desks button.</p>
 {f'<div class="err">{escape(err)}</div>' if err else ''}
-<form method="post" action="/home"><div class="grid">{''.join(cards)}</div>
+<form method="post" action="/home"><div class="grid">{''.join(cards)}{''.join(paused_cards)}</div>
 <button class="go">Open selected desks →</button></form>
 {SOON_HTML}
 {_news_html(ph["mode"])}

@@ -19,6 +19,7 @@ from .groww_data import TF_SECONDS, _bs, parse_candles, trading_symbol
 from . import instrument as inst
 from .indicators import IST, ist_date
 from .rules import Engine
+from . import exits
 from .trading import Desk, moves
 
 _hist: dict[str, tuple[float, dict[int, dict]]] = {}  # symbol -> (fetched_at, {bar_start: candle})
@@ -30,6 +31,12 @@ ASSUMPTIONS = [
     "(stop assumed first if both touched).",
     "Your guardrails apply as if the desk had run all day; the kill switch is ignored here.",
 ]
+
+
+def option_bars(sym: str) -> list[dict]:
+    """Today's 5-min candles of one option contract, from the replay's cache (the live desk's chart target uses it)."""
+    got = _hist.get(sym)
+    return sorted(got[1].values(), key=lambda b: b["t"]) if got else []
 
 
 async def _fetch(call_tool, sym: str, day: str, now: float) -> dict[int, dict]:
@@ -120,10 +127,16 @@ async def run(call_tool, candles: dict, chain_now: dict, rules: dict, guard: dic
             else:
                 hit = ("stop loss", p["sl_premium"]) if ob["l"] <= p["sl_premium"] else \
                       ("target", p["target_premium"]) if ob["h"] >= p["target_premium"] else None
+            if hit and hit[0] == "stop loss" and p.get("trailed"):
+                hit = ("trailing stop", hit[1])
+            if not hit:  # trailing stop (2026-12-13): stop checked on the low first, then trailed on the candle's high
+                new_sl = exits.trail_update(p, ob["h"])
+                if new_sl is not None:
+                    p.update(sl_premium=new_sl, trailed=True)
             if hit:
                 pts = round(hit[1] - p["entry_premium"], 2)
                 xs = (p["index_sl"] if hit[0] == "stop loss" and p.get("sl_on") != "premium"
-                      else bar["c"] if hit[0] == "stop loss" else (bar["h"] if sg == 1 else bar["l"]))
+                      else bar["c"] if hit[0] in ("stop loss", "trailing stop") else (bar["h"] if sg == 1 else bar["l"]))
                 p.update(status="closed", closed=t, exit_premium=hit[1], exit_reason=hit[0], ltp=hit[1], exit_spot=xs,
                          pnl_pts=pts, pnl_inr=round(pts * p["qty"], 0))
         desk.mark(ch, c5[: i + 1], rules, g, t)
@@ -134,7 +147,8 @@ async def run(call_tool, candles: dict, chain_now: dict, rules: dict, guard: dic
         if idx != i:
             continue
         for h in hits:
-            sig = desk.make_signal(h, ch, rules, g, t, c5[: i + 1])
+            sig = desk.make_signal(h, ch, rules, g, t, c5[: i + 1],
+                                   lambda sym: sorted(hist.get(sym, {}).values(), key=lambda b: b["t"]))
             if sig and sig["status"] == "pending":
                 auto_take(sig, g, t, desk)
     return summarize(desk, now, live_since)

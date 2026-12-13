@@ -32,6 +32,8 @@ from .indicators import IST, ema, ist_date
 from .mcp_client import MCPClient, MCPError
 from .rules import Engine, Series, validate
 from . import trading
+from . import settings as settings_mod
+from . import exits as exits_mod
 from .trading import JOURNAL, Desk, journal, next_expiry
 from .paths import DATA, SECRETS
 
@@ -63,7 +65,10 @@ def _day_qty() -> int | None:
     g = load("guardrails.yaml")
     if not inst.IS_NIFTY and not inst.lot_size():
         return None  # lot size unknown until Groww's instrument list is loaded: don't rescale restored trades
-    return int(g.get("default_lots", 1)) * int(g.get("lot_size", 65))
+    sz = (load("rules.yaml").get("sizing") or {})
+    if sz.get("mode") == "capital":
+        return None  # lots differ per trade (sized by capital): every trade keeps its own quantity
+    return int(sz.get("lots", g.get("default_lots", 1))) * int(g.get("lot_size", 65))
 
 
 def _live_ready():
@@ -176,7 +181,7 @@ async def tick() -> None:
     S["last_eval_bar"] = c5[idx]["t"]
     if t - (c5[idx]["t"] + TF_SECONDS["5m"]) < 600:  # only fresh candles raise signals
         for h in hits:
-            sig = desk.make_signal(h, S["chain"], rules, guard, t, c5[: idx + 1])
+            sig = desk.make_signal(h, S["chain"], rules, guard, t, c5[: idx + 1], catchup.option_bars)
             if sig and sig["status"] == "pending" and auto_paper(guard):
                 auto_take(sig, guard, t)  # paper auto-trader: takes it (or skips it, with the reason) on its own
             elif sig and sig["status"] == "pending" and dry():
@@ -938,7 +943,7 @@ def watch_view(t: float, rules: dict, guard: dict) -> dict:
     if p_ and p_["ltp"]:
         d = abs(p_["delta"] or 0.5)
         lot = chain_.get("lot_size") or guard.get("lot_size", 65)
-        lots = guard.get("default_lots", 1)
+        lots = (rules.get("sizing") or {}).get("lots", guard.get("default_lots", 1))
         out["plan"] = {"contract": f"NIFTY {p_['strike']} {lean}", "symbol": p_["symbol"], "entry": p_["ltp"],
                        "move_needed": p_.get("move_needed"),
                        "target": round(p_["ltp"] + (ex.get("premium_target_points", 20) if ex.get("target_on") == "premium"
@@ -985,8 +990,10 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
         return {"tone": "signal", "title": f"✅ BUY NOW: {pend['contract']}", "signal_id": pend["id"], "tracking": tracking,
                 "lines": [f"1. In Groww, BUY {pend['qty']} qty ({pend['lots']} lot) of {pend['trading_symbol']} — LIMIT order at ₹{pend['entry_premium']:.2f}",
                           f"2. Book profit at ₹{pend['target_premium']:.2f}  (+{pend['target_pts']:.1f} pts = +₹{pend['reward_inr']:,.0f})",
-                          f"3. Stop loss at ₹{pend['sl_premium']:.2f}  (−{pend['sl_pts']:.1f} pts = −₹{pend['risk_inr']:,.0f})",
-                          f"Decide by {_hm(exp)} — the signal expires after that." + (" (Practice clock is paused until you choose.)" if dry() else "")],
+                          f"3. Stop loss at ₹{pend['sl_premium']:.2f}  (−{pend['sl_pts']:.1f} pts = −₹{pend['risk_inr']:,.0f})"]
+                         + ([f"Target: {pend['target_why']}"] if pend.get("target_why") else [])
+                         + ([f"Lots: {pend['lots_why']}"] if pend.get("lots_why") else [])
+                         + [f"Decide by {_hm(exp)} — the signal expires after that." + (" (Practice clock is paused until you choose.)" if dry() else "")],
                 "warnings": pend.get("warnings", []), "quality": pend.get("quality")}
     op = next((p for p in desk.positions if p["status"] == "open"), None)
     if op:
@@ -1313,6 +1320,9 @@ def trade_review(r: dict, t: float, hours: list[dict], fh: dict | None) -> list[
                     + (f", 1-min candles {'with' if pa['net_1m'] >= 0 else 'against'} it" if pa.get("net_1m") is not None else ""))
     if r["kind"] == "taken":
         out.append("🎯 Taken: all rules passed: " + ", ".join(bits) + ".")
+        if (sig or {}).get("target_why"):
+            out.append(f"📐 Stop −{sig.get('sl_pct') or 0:.0f}% · target +{sig.get('target_pct') or 0:.0f}%: {sig['target_why']}"
+                       + (f" · lots: {sig['lots_why']}" if sig.get("lots_why") else "") + ".")
     elif r["kind"] == "watched":
         why = (sig or {}).get("watch_why") or r.get("why") or ""
         why = re.sub(r":.*", "", why).strip().lower() or "outside the counted rules"
@@ -1358,7 +1368,9 @@ def trade_review(r: dict, t: float, hours: list[dict], fh: dict | None) -> list[
     mv = (f", NIFTY moved {abs(nm):.0f} pts {'with' if nm >= 0 else 'against'} the trade" if nm is not None else "")
     took = f" in {dur} min" if dur is not None else ""
     reason = (r.get("reason") or "").lower()
-    if r["pnl_inr"] > 0:
+    if r["pnl_inr"] > 0 and "trailing" in reason:
+        res = f"✅ Trailing stop locked in the profit{took}{mv}: the trend ran past the first chart level."
+    elif r["pnl_inr"] > 0:
         res = f"✅ Target hit{took}{mv}."
         res += (" Won even with warning signs: a good result, but riskier than it looked." if len(warn) >= 2
                 else " Everything lined up and it worked.")
@@ -1493,6 +1505,7 @@ def day_verdict(t: float, rules: dict, tl: dict | None, hours: list[dict], fh: d
             icon = "✅" if r["pnl_inr"] > 0 else "❌"
             how = (f"target hit at {out}" + (" (target had been raised to +30)" if r.get("extended") else "")
                    if rs_.startswith("target") else
+                   f"trailing stop hit at {out}" if rs_.startswith("trailing") else
                    f"stop hit at {out}" if rs_.startswith("stop") else
                    f"cut early at {out} by the in-trade rule (never above +10, pulse and trend not with it)"
                    if rs_.startswith("early exit") else
@@ -1883,6 +1896,36 @@ def api_brief():
             "trades": len(counted), "pnl_inr": round(sum(p.get("pnl_inr") or 0 for p in counted)),
             "signal": {"side": sig.get("side"), "status": sig.get("status"), "setup": sig.get("setup")} if sig else None,
             "updated": S["last_update"]}
+
+
+@app.get("/api/settings")
+def api_settings():
+    """⚙ Settings pop-up (user, 2026-12-13): lot size, target, stop from config/rules.yaml + what a new trade gets now."""
+    t = now()
+    cfg = settings_mod.read(CFG / "rules.yaml")
+    guard = effective_guard()
+    op = next((p for p in S["desk"].positions if p["status"] == "open" and p.get("kind") == "paper"), None)
+    sig = next((x for x in S["desk"].signals if op and x.get("id") == op["id"]), None) if op else None
+    ch_ = S["chain"] or {}
+    lot = ch_.get("lot_size") or guard.get("lot_size", 65)
+    atm = next((r for r in ch_.get("rows", []) if r["strike"] == ch_.get("atm")), None)
+    sample = ((atm or {}).get("CE") or {}).get("ltp") or 150
+    return {**cfg, "instrument": inst.NAME, "shared": "one rules.yaml for every desk (all instruments)",
+            "lot_size": lot, "sample_premium": sample, "live_on": bool(lt.switch().get("on", False) and lt.configured()),
+            "max_lots_guard": guard.get("max_lots_per_trade", 2),
+            "capital_now": exits_mod.lots_for(sample, lot, {"mode": "capital"}, guard, lt.ACCOUNT),
+            "today": settings_mod.today(S["candles"]["5m"], _live_spot(t), cfg,
+                                        dict(op, target_why=(sig or {}).get("target_why")) if op else None)}
+
+
+@app.post("/api/settings")
+def api_settings_save(body: dict = Body(...)):
+    try:
+        cfg = settings_mod.save(CFG / "rules.yaml", body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    S["desk"]._j("settings", **cfg)
+    return {"ok": True, **cfg, "note": "Saved to config/rules.yaml. Used from the next trade; an open trade keeps its stop and target."}
 
 
 @app.get("/api/state")

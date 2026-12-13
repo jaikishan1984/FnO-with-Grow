@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import chain as ch
+from . import exits
 from . import instrument as inst
 from .indicators import IST, ist_date
 from .rules import exit_check
@@ -94,7 +95,8 @@ class Desk:
 
     # ── signals ──────────────────────────────────────────────────────────────
     def make_signal(self, hit: dict, chain: dict | None, rules: dict, guard: dict, now: float,
-                    bars_5m: list[dict]) -> dict | None:
+                    bars_5m: list[dict], option_bars=None) -> dict | None:
+        """option_bars: symbol -> that contract's 5-min candles today (for the trend-day chart target), or None."""
         key = (hit["setup"], hit["bar_time"])
         if key in self.seen:
             return None
@@ -115,10 +117,13 @@ class Desk:
         sig["chain"] = s
         sig["chain_checks"] = ch.checks(side, s, ccfg)
         failed = [c for c in sig["chain_checks"] if not c["pass"]]
-        if failed:
+        chain_filter = ccfg.get("filter", True)  # S05 (2026-12-13): false = R4–R6 shown on the signal, never block
+        if failed and not chain_filter:
+            sig["chain_note"] = "R4–R6 not met (shown only): " + "; ".join(f"{c['rule']}: {c['detail']}" for c in failed)
+        elif failed:
             sig.update(status="filtered", filtered_by=[f"{c['rule']}: {c['detail']}" for c in failed])
             return self._push(sig)
-        sig["scalp_only"] = any(c.get("scalp") for c in sig["chain_checks"])
+        sig["scalp_only"] = chain_filter and any(c.get("scalp") for c in sig["chain_checks"])
         band = ch.iv_band(s["atm_iv"], ccfg, expiry_day)
         lot = (chain or {}).get("lot_size") or guard.get("lot_size", 65)  # Groww's lot size wins
         max_prem = guard.get("max_premium_per_unit_inr")
@@ -138,14 +143,26 @@ class Desk:
             lv.update(target_pts=float(scalp_pts), target_premium=round(e + scalp_pts, 2), scalp=True)
             if lv.get("sl_on") == "premium":
                 lv.update(sl_pts=float(scalp_pts), sl_premium=round(max(e - scalp_pts, 0.05), 2))
-        lots = guard.get("default_lots", 1)
-        capital = guard.get("capital_inr")
-        if capital:
-            fit = int(capital // (opt["ltp"] * lot)) if opt["ltp"] else 0
-            if fit < lots:
-                sig["capital_note"] = f"{lots} lot(s) need ₹{opt['ltp'] * lot * lots:,.0f}; capital ₹{capital:,} fits {fit}"
-                if not advisory(guard):
-                    lots = fit
+        if ex.get("sl") or ex.get("target"):
+            # S05 (user, 2026-12-13): stop / target in % (or pts) of the entry premium; trend day → first CE/PE chart level
+            bars = option_bars(opt["symbol"]) if option_bars else None
+            pl = exits.trail_apply(exits.plan(lv["entry_premium"], side, ex, bars_5m, bars, now), lv["entry_premium"], ex)
+            e, d = lv["entry_premium"], abs(opt.get("delta") or 0.5)
+            sg = 1 if side == "CE" else -1
+            lv.update(target_pts=pl["target_pts"], sl_pts=pl["sl_pts"], target_premium=round(e + pl["target_pts"], 2),
+                      sl_premium=round(max(e - pl["sl_pts"], 0.05), 2), target_on="premium", sl_on="premium",
+                      index_target=round(s["spot"] + sg * pl["target_pts"] / d, 2),
+                      index_sl=round(s["spot"] - sg * pl["sl_pts"] / d, 2),
+                      target_kind=pl["target_kind"], target_why=pl["target_why"], day_trend=pl["trend"],
+                      target_pct=round(100 * pl["target_pts"] / e, 1) if e else None,
+                      sl_pct=round(100 * pl["sl_pts"] / e, 1) if e else None, exit_by="premium target, premium stop",
+                      trail=pl.get("trail"), t1_premium=round(e + pl["t1_pts"], 2) if pl.get("t1_pts") else None)
+        from .live import ACCOUNT
+        sz = exits.lots_for(opt["ltp"], lot, rules.get("sizing") or {}, guard, ACCOUNT)
+        lots = sz["lots"]
+        sig["lots_why"] = sz["why"]
+        if lots == 0:
+            sig["capital_note"] = f"capital too small for 1 lot: {sz['why']}"
         qty = lots * lot
         sig.update({
             "band": band, "strike": opt["strike"], "trading_symbol": opt["symbol"],
@@ -162,9 +179,11 @@ class Desk:
             warns.append(f"Stop-loss risk ₹{sig['risk_inr']:,.0f} is more than your daily loss limit ₹{guard['max_daily_loss_inr']:,}")
         if sig.get("capital_note"):
             warns.append(sig["capital_note"])
+        if sig.get("chain_note"):
+            warns.append(sig["chain_note"])
         if any(c.get("breakout") for c in sig["chain_checks"]):
             warns.append("Breakout entry (R6+): price is beyond the OI wall; stop sits 10 pts behind the broken wall")
-        if lv["target_capped_by_wall"]:
+        if lv.get("target_capped_by_wall"):
             warns.append(f"Target capped: OI wall {lv['wall']} is closer than 20 premium pts")
         if sig["scalp_only"]:
             warns.append(f"PCR 1.10–1.20: SCALP MODE (R4): quick ±{scalp_pts or 20} option pts")
@@ -267,6 +286,11 @@ class Desk:
         pos["target_on"] = sig.get("target_on", "index")
         pos["sl_on"] = sig.get("sl_on", "index")
         pos["quality"] = sig.get("quality")
+        for k in ("trail", "t1_premium", "target_kind"):  # trailing stop (2026-12-13): only trend-day trades carry `trail`
+            if sig.get(k):
+                pos[k] = sig[k]
+        if pos.get("trail"):
+            pos["sl_start"] = pos["sl_premium"]
         pos.update(kind="paper", observed=bool(sig.get("observed")), entry_spot=sig["spot"], entry_bar=sig["bar_time"], opened=now, status="open",
                    ltp=sig["entry_premium"], pnl_pts=0.0, pnl_inr=0.0)
         self.positions.insert(0, pos)
@@ -295,6 +319,10 @@ class Desk:
                 p["sl_premium"] = round(max(p["entry_premium"] - float(ex.get("premium_sl_points", 20)), 0.05), 2)
             ltp = ltp_by_sym.get(p["trading_symbol"]) or p.get("ltp") or p["entry_premium"]
             p["ltp"] = ltp
+            new_sl = exits.trail_update(p, ltp)
+            if new_sl is not None:  # trailing stop moves up (never down); journaled so a restart keeps it
+                p.update(sl_premium=new_sl, trailed=True)
+                self._j("paper_update", id=p["id"], sl_premium=new_sl, trailed=True, trail_peak=p["trail_peak"])
             p["pnl_pts"] = round(ltp - p["entry_premium"], 2)
             p["pnl_inr"] = round(p["pnl_pts"] * p["qty"], 0)
             reason = None
@@ -308,7 +336,8 @@ class Desk:
                         reason = f"target (+{ltp - p['entry_premium']:.1f} option pts)"
                     elif p.get("sl_on") == "premium":
                         if ltp <= p["sl_premium"]:
-                            reason = f"stop loss ({ltp - p['entry_premium']:.1f} option pts)"
+                            reason = (f"trailing stop ({ltp - p['entry_premium']:+.1f} option pts)" if p.get("trailed")
+                                      else f"stop loss ({ltp - p['entry_premium']:.1f} option pts)")
                     elif sg * (spot - p["index_sl"]) <= 0:
                         reason = f"stop loss (NIFTY {spot:.0f}, −{ex.get('index_sl_points', 25)} pts)"
                 elif sg * (spot - p["index_target"]) >= 0:
