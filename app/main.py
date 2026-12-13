@@ -390,6 +390,8 @@ def trade_alerts(desk: Desk, t: float) -> list[dict]:
             action, why = "manual", "Live is ON but no order went to Groww within 30 s"
         elif live_on and p["status"] == "open" and p.get("opened", 0) >= live_since:
             action, why = "pending", "sending to Groww…"
+        elif live_on and p.get("opened", 0) >= live_since:   # closed, but no order ever went to Groww
+            action, why = "manual", "Live was ON but no order went to Groww"
         elif live_on:
             action, why = "paper", "paper trade (opened before Live was switched ON): place it yourself if you want it real"
         else:

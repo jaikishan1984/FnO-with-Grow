@@ -11,10 +11,19 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-F = "/System/Library/Fonts/Supplemental/"
-pdfmetrics.registerFont(TTFont("U", F + "Arial Unicode.ttf"))      # has ₹, → and ≥
-pdfmetrics.registerFont(TTFont("B", F + "Arial Bold.ttf"))
-pdfmetrics.registerFont(TTFont("R", "/System/Library/Fonts/SFNS.ttf"))  # only for the ₹ sign
+def _font(name: str, *paths: str) -> None:
+    """Mac paths first, then Windows (C:/Windows/Fonts): the PDF can be rebuilt on either."""
+    for f in paths:
+        if Path(f).exists():
+            pdfmetrics.registerFont(TTFont(name, f))
+            return
+    raise SystemExit(f"no font found for {name}: {paths}")
+
+
+F, W = "/System/Library/Fonts/Supplemental/", "C:/Windows/Fonts/"
+_font("U", F + "Arial Unicode.ttf", W + "arial.ttf")                 # body text (→, ≥)
+_font("B", F + "Arial Bold.ttf", W + "arialbd.ttf")
+_font("R", "/System/Library/Fonts/SFNS.ttf", W + "segoeui.ttf")      # only for the ₹ sign
 pdfmetrics.registerFontFamily("U", normal="U", bold="B", italic="U", boldItalic="B")
 
 OUT = Path(__file__).resolve().parents[1] / "Nifty_Desk_Handover.pdf"
@@ -117,7 +126,7 @@ S.append(PageBreak())
 # ── PAGE 2 ─────────────────────────────────────────────────────────────────────────────────────────────────────
 S += [P("6. If the automatic order fails: the TRADE POP-UP", h2),
       P("Groww can go down, the login can expire, the internet can drop, or Groww can reject an order. So <b>every trade the "
-        "desk takes pops up on the screen</b> and <b>stays there with a continuous alarm sound until you close it</b> (X at the top right, or the button), plus a Mac notification, with everything "
+        "desk takes pops up on the screen</b> (one short chime) and <b>stays there, without flashing, until you close it</b> (X at the top right, or the button), plus a Mac notification. <b>If the automatic order FAILED, an alarm rings continuously until you close the pop-up.</b> It shows everything "
         "needed to place it yourself in the Groww app:")]
 pop = table([[P("<font color='#ffffff'><b>GREEN header = CALL SIDE · BUY CE</b></font>", ParagraphStyle("g", parent=cell, alignment=TA_CENTER)),
               P("<font color='#ffffff'><b>RED header = PUT SIDE · BUY PE</b></font>", ParagraphStyle("r", parent=cell, alignment=TA_CENTER))]],
@@ -133,7 +142,7 @@ S += [Spacer(1, 2), pop, Spacer(1, 2),
              ["Quantity", "lots × 65", "", ""]],
             [22 * mm, 56 * mm, 38 * mm, 64 * mm])]
 S[-1].setStyle(TableStyle([("SPAN", (0, 0), (1, 0)), ("SPAN", (2, 0), (3, 0))]))
-S += B(["<b>Copy order</b> copies the whole order as one line. <b>X (top right), Got it or I placed it</b> closes the pop-up and stops the sound. If the browser blocks sound, the pop-up says so: click it once.",
+S += B(["<b>Copy order</b> copies the whole order as one line. <b>X (top right), Got it or I placed it</b> closes the pop-up; the sound stops at once. If the browser blocks sound, the pop-up says so: click it once.",
         "<b>EXIT pop-up:</b> when the desk closes a trade it pops “EXIT · SELL …”. If you bought by hand, <b>sell it in Groww then</b>.",
         "<b>“Groww data stopped” pop-up</b> (orange): the desk can't see the market (login expired, error, or no data for 90 s), "
         "so it <b>cannot find new trades</b>. Click Authorize with Groww again and watch NIFTY in the Groww app.",

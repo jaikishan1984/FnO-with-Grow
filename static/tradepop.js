@@ -64,6 +64,10 @@
       o.start(t0); o.stop(t0 + 0.18);
     });
   }
+  // user, 2026-12-13 (3): the continuous alarm only when automation FAILED (order not placed on Groww, SELL failed, Groww
+  // data stopped); a normal entry/exit pop-up plays ONE chime. Closing the pop-up always stops the sound.
+  const urgent = (x) => x.kind === "feed" || !!(x.a && x.a.action === "manual");
+  const chimed = new Set();
   function startAlarm() { if (!alarm) { ring(); alarm = setInterval(ring, 1300); } }
   function stopAlarm() { if (alarm) { clearInterval(alarm); alarm = null; } }
   const soundOff = () => !ctx || ctx.state !== "running";
@@ -92,8 +96,10 @@
     const keys = new Set(out.map((x) => x.k));
     for (const k in seen) if (!keys.has(k)) out.push(seen[k]);     // shown before: stays until closed
     const todo = out.filter((x) => !acked(S, x.k)).sort((x, y) => x.rank - y.rank);
-    const keep = todo.find((x) => x.k === shownKey);               // never jump away from the one being read
-    return { cur: keep || todo[0], more: todo.length - 1 };
+    const keep = todo.find((x) => x.k === shownKey);               // don't jump away from the one being read…
+    const fail = todo.find((x) => urgent(x));                      // …unless automation failed: that comes first
+    const cur = keep && (urgent(keep) || !fail) ? keep : (fail || todo[0]);
+    return { cur, more: todo.length - 1 };
   }
 
   function html(x, S) {
@@ -169,6 +175,7 @@
       });
     }
     box.hidden = false;
-    startAlarm();                         // keeps ringing every 1.3 s until the pop-up is closed
+    if (urgent(cur)) startAlarm();        // automation failed: keeps ringing every 1.3 s until the pop-up is closed
+    else { stopAlarm(); if (!chimed.has(cur.k) && !soundOff()) { chimed.add(cur.k); ring(); } }   // normal: one chime
   };
 })();
