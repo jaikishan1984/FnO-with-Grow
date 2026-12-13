@@ -256,3 +256,12 @@ neutral day; trend day overrides it at runtime with the first CE/PE chart level,
 exits.target.trend_max 60) + an info text; Stop loss = option points only; Trailing = checkbox + "trail by N points"
 (exits.trailing {enabled, points}: no-loss after +N, then N under the high, step 1, N/2 after T1). rules.yaml sizing has
 only mode + lots; sl/target units are points.
+TRADE POP-UP (user, 2026-12-13: "we don't want to miss a trade if the automatic order fails"): every COUNTED trade the desk
+takes pops up on the desk page (static/tradepop.js, fed by `trade_alerts` + `feed_alert` in /api/state, app/main.py):
+🟢 CALL SIDE · BUY CE (green) / 🔴 PUT SIDE · BUY PE (red), strike, expiry + Groww symbol, buy premium, stop loss ₹ (pts),
+target ₹ (pts + why), lots × lot size, Copy order, sound + flashing tab title, plus a Mac notification (`_notify`).
+Order status per trade: placed (Groww took it) · manual (Live ON but failed / skipped / not sent within 30 s, or the SELL
+failed 3×: blinking red "PLACE IT MANUALLY") · pending · paper. EXIT pop-up when a trade closes ("if you bought it by hand,
+SELL now"); "Groww data stopped" pop-up when market data stops in market hours (no token, desk error, no data > 90 s).
+Acknowledged per trade+phase in localStorage; entries older than 30 min and exits older than 15 min don't pop on page load.
+S05 stays the desk's rule set (user, 2026-12-13, after the 6-month study research/s05/, docs/NIFTY_S05_combinations_Jun-Dec.xlsx).

@@ -225,6 +225,7 @@ async function refresh() {
   if (off) $("offnote").innerHTML = `<span class="mood">${ses.weekend ? "🏖️" : "🌙"}</span><span><b>Off hours</b> · market opens ${ses.opens_label}`
     + ` · trading buttons appear ${ses.unlock_label}${ses.weekend ? " · have a great weekend 👍" : " · see you then 👍"}</span>`;
   renderPractice(); renderAction(); renderStrength(); renderScore(); renderDay(); renderGlitches(); renderDetails();
+  if (window.tradePop) window.tradePop(S);   // trade pop-up: place by hand if the automatic order fails (2026-12-13)
   return true;
 }
 

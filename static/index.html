@@ -357,8 +357,9 @@
   <div class="sect">Hour by hour</div>
   <div id="tiles" class="tiles"><div class="faint">⏳ The first tile appears at 9:15.</div></div>
 
-  <div class="sect">Premium pulse <span>live · every 2 s</span></div>
-  <div id="pulse" class="pulse"><div class="faint">⏳ Waiting for live premiums (9:15–15:30)…</div></div>
+  <!-- hidden (user, 2026-12-13): premium pulse. Remove style="display:none" from both lines to show it again. -->
+  <div class="sect" style="display:none">Premium pulse <span>live · every 2 s</span></div>
+  <div id="pulse" class="pulse" style="display:none"><div class="faint">⏳ Waiting for live premiums (9:15–15:30)…</div></div>
 
   <div class="sect">Trades</div>
   <div id="action" class="action">Loading…</div>
@@ -370,9 +371,11 @@
   <a class="jlink hlink" href="/history"><div><b>History</b><span>Past days by week (Mon–Fri) and month: verdict, trades and P&amp;L, last 31 days</span></div><i>›</i></a>
 
   <div class="sect">Charts</div>
-  <div class="charts">
+  <!-- hidden (user, 2026-12-13): the 15-min chart. Remove style="display:none" from its card and grid-template-columns:1fr
+       from this grid to show it again. -->
+  <div class="charts" style="grid-template-columns:1fr">
     <div class="card"><h3><span>NIFTY · 5 min (entry chart)</span><span class="mute">EMA 9 blue · 15 purple · 20 orange</span></h3><div class="chart" id="c5"></div></div>
-    <div class="card"><h3><span>NIFTY · 15 min (context chart)</span><span id="src15" class="mute"></span></h3><div class="chart" id="c15"></div></div>
+    <div class="card" style="display:none"><h3><span>NIFTY · 15 min (context chart)</span><span id="src15" class="mute"></span></h3><div class="chart" id="c15"></div></div>
   </div>
 
   <!-- hidden for now (user, 2026-12-09): data health, how to use, details. Remove style="display:none" to show again. -->
@@ -404,7 +407,8 @@
     </div>
   </details>
 </div>
-<script src="/static/app.js?v=20261211k"></script>
+<script src="/static/tradepop.js?v=20261213b"></script>
+<script src="/static/app.js?v=20261213p"></script>
 <script src="/static/settings.js?v=20261213c"></script>
 </body>
 </html>

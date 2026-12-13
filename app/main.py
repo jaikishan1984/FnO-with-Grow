@@ -341,6 +341,84 @@ def auto_take(sig: dict, guard: dict, t: float, desk: Desk | None = None) -> Non
     sig["status"] = "approved"
     pos = desk.open_paper(sig, t)
     pos.update(auto=True, note=sig.get("auto_note"))
+    if desk is S["desk"] and not dry():   # the real desk (not a replay): tell the user at once, even off-screen
+        _notify(f"{'🟢 CALL' if sig['side'] == 'CE' else '🔴 PUT'} · BUY {sig['contract']} at ₹{sig['entry_premium']:.2f}",
+                f"SL ₹{sig['sl_premium']:.2f} · Target ₹{sig['target_premium']:.2f} · {sig.get('lots', 1)} lot")
+
+
+def _notify(title: str, msg: str) -> None:
+    """Mac notification with sound (user, 2026-12-13: every trade the desk takes pops up, so it can be placed by hand
+    if the automatic order fails). Off on a hosted server."""
+    import subprocess, sys as _sys
+    if _sys.platform != "darwin" or os.environ.get("DESK_HOSTED") or os.environ.get("DESK_PASSWORD"):
+        return
+    try:
+        q = lambda s: s.replace('"', "'")[:200]  # noqa: E731
+        subprocess.Popen(["osascript", "-e", f'display notification "{q(msg)}" with title "{q(inst.NAME + " desk: " + title)}" '
+                                              f'sound name "Glass"'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def trade_alerts(desk: Desk, t: float) -> list[dict]:
+    """User, 2026-12-13: every counted trade the desk takes today, ready to place BY HAND if the automatic order can't go
+    out (API down, token changed, Groww rejected it). Newest first. `action`: placed (Groww took the order) · manual
+    (Live is ON but the order was not placed: do it yourself) · paper (Live is OFF) · pending (Live is ON, order not
+    sent yet)."""
+    today = datetime.fromtimestamp(t, IST).date()
+    sigs = {s["id"]: s for s in desk.signals}
+    sw = lt.switch()
+    live_on = sw.get("on", False) and lt.configured()
+    live_since = sw.get("since") or 0
+    hm = lambda x: datetime.fromtimestamp(x, IST).strftime("%H:%M") if x else None  # noqa: E731
+    out = []
+    for p in desk.positions:
+        if p.get("observed") or p.get("kind") != "paper" or datetime.fromtimestamp(p.get("opened", 0), IST).date() != today:
+            continue
+        s = sigs.get(p["id"], {})
+        L = p.get("live") or {}
+        st = L.get("state")
+        if st in ("entry_sent", "filled", "protected", "exit_sent", "closed"):
+            action, why = "placed", {"entry_sent": "BUY order sent to Groww", "filled": f"bought on Groww at ₹{L.get('fill')}",
+                                     "protected": f"bought on Groww at ₹{L.get('fill')}, target + stop placed (OCO)",
+                                     "exit_sent": "SELL order sent to Groww", "closed": "closed on Groww"}[st]
+        elif st in ("failed", "skipped"):
+            action, why = "manual", f"NOT placed on Groww: {L.get('why') or st}"
+        elif st == "exit_failed":
+            action, why = "manual", "Groww rejected the SELL 3 times: close it yourself in the Groww app"
+        elif live_on and p["status"] == "open" and p.get("opened", 0) >= live_since and t - p.get("opened", t) > 30:
+            action, why = "manual", "Live is ON but no order went to Groww within 30 s"
+        elif live_on and p["status"] == "open" and p.get("opened", 0) >= live_since:
+            action, why = "pending", "sending to Groww…"
+        elif live_on:
+            action, why = "paper", "paper trade (opened before Live was switched ON): place it yourself if you want it real"
+        else:
+            action, why = "paper", "paper trade (Live is OFF): place it yourself if you want it real"
+        out.append({"id": p["id"], "side": p["side"], "contract": p["contract"], "symbol": p.get("trading_symbol"),
+                    "strike": p.get("strike"), "expiry": s.get("expiry"), "expiry_day": s.get("expiry_day"),
+                    "buy_at": s.get("entry_premium", p["entry_premium"]), "fill": L.get("fill"),
+                    "sl": p["sl_premium"], "sl_pts": p.get("sl_pts"), "target": p["target_premium"], "target_pts": p.get("target_pts"),
+                    "target_why": s.get("target_why"), "trailing": bool(p.get("trail")),
+                    "lots": p.get("lots", 1), "qty": p.get("qty"), "lot_size": s.get("lot_size"), "setup": s.get("setup"),
+                    "spot": p.get("entry_spot"), "opened": p.get("opened"), "time": hm(p.get("opened")), "status": p["status"],
+                    "ltp": p.get("ltp"), "exit_reason": p.get("exit_reason"), "exit_premium": p.get("exit_premium"),
+                    "closed": p.get("closed"), "closed_time": hm(p.get("closed")), "action": action, "action_why": why,
+                    "live_state": st})
+    return out[:6]
+
+
+def feed_alert(t: float) -> dict | None:
+    """Groww data has stopped while the market is open: the desk can't see new setups (user, 2026-12-13)."""
+    if dry() or not is_market_open(t):
+        return None
+    why = None
+    if not oauth.access_token():
+        why = "Groww is not authorised (login expired): click Authorize with Groww"
+    elif S["error"]:
+        why = f"desk error: {S['error'][:160]}"
+    elif S["last_update"] and t - S["last_update"] > 90:
+        why = f"no Groww data for {int((t - S['last_update']) // 60)} min {int((t - S['last_update']) % 60)} s"
+    return {"why": why, "since": S["last_update"]} if why else None
 
 
 def day_over(t: float) -> bool:
@@ -1955,6 +2033,7 @@ def api_state():
         "guardrails": guard,
         "live": lt.view(desk),
         "signals": desk.signals[:30], "positions": desk.positions[:30],
+        "trade_alerts": trade_alerts(desk, t), "feed_alert": feed_alert(t),
         "realised_today": desk.realised_today(t),
         "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": (hb := hour_boxes(t, rules, tl)), "day_verdict": day_verdict(t, rules, tl, hb, (fh := first_hour_box(t, rules))), "_rv": _add_reviews(tl, t, hb, fh), "opening": opening_box(t, rules), "first_hour": fh, "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard), "live_on": lt.switch().get("on", False) and lt.configured(),
         "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
