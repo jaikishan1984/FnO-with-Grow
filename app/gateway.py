@@ -522,6 +522,9 @@ const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);c
 
 
 # user, 2026-12-11: tease the next segments (not built): Crypto and Forex, "coming soon".
+# Home page sections switched off in the UI (user, 2026-12-13). The code stays: set True to show again.
+HOME_SHOW = {"soon": False, "news": False, "risk": False}
+
 SOON_HTML = """<h2>🚀 New markets are coming</h2><p class="sub">We're building the next desks with the same discipline: your rules,
 a stop on every trade.</p><div class="soon">
 <div class="sc crypto"><div class="shine"></div><span class="badge">Coming soon</span><div class="ico">₿</div>
@@ -660,7 +663,7 @@ padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span
 .nw.none{{color:#8e8e93}}
 .ntabs{{display:flex;gap:6px;overflow-x:auto;padding:2px 0 12px;scrollbar-width:none}} .ntabs::-webkit-scrollbar{{display:none}}
 .nt{{flex:0 0 auto;border:1px solid #2c2c2e;background:#1c1c1e;color:#d1d1d6;border-radius:999px;padding:8px 14px;font:600 13px/1 inherit;cursor:pointer}}
-.nt.on{{background:#f5f5f7;color:#000;border-color:#f5f5f7}} .np[hidden]{{display:none}}
+.nt.on{{background:#f5f5f7;color:#000;border-color:#f5f5f7}} .np[hidden],.risk[hidden]{{display:none}}
 .ncol.wide{{columns:3 280px;column-gap:18px}} .ncol.wide .nw{{break-inside:avoid}} .tg{{color:#ffd60a;font-weight:700;font-size:12px;margin-right:2px}}
 @media(max-width:720px){{.news{{grid-template-columns:1fr}}}}
 @media(max-width:720px){{.hero{{padding:30px 20px 24px}}.slide{{grid-template-columns:1fr;gap:16px;padding:18px 18px 40px}}.art{{height:130px}}.risk{{grid-template-columns:1fr}}}}
@@ -672,9 +675,9 @@ padding:8px 0;border-top:1px solid #2c2c2e}} .nw:hover{{color:#64d2ff}} .nw span
 {f'<div class="err">{escape(err)}</div>' if err else ''}
 <form method="post" action="/home"><div class="grid">{''.join(cards)}{''.join(paused_cards)}</div>
 <button class="go">Open selected desks →</button></form>
-{SOON_HTML}
-{_news_html(ph["mode"])}
-<section class="risk">
+{SOON_HTML if HOME_SHOW["soon"] else ""}
+{_news_html(ph["mode"]) if HOME_SHOW["news"] else ""}
+<section class="risk"{"" if HOME_SHOW["risk"] else " hidden"}>
   <div class="box"><h3>⚠️ F&amp;O is high risk: SEBI's own numbers</h3>
   <div class="stat"><div><b>87.7%</b><span>of individual F&amp;O traders lost money in FY 2025–26</span></div>
   <div><b>₹91,685 cr</b><span>their combined net loss that year</span></div>
