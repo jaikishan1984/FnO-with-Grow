@@ -60,7 +60,7 @@ def box(flows, color, bg):
 S = []
 # ── PAGE 1 ─────────────────────────────────────────────────────────────────────────────────────────────────────
 S += [P("NIFTY Options Desk: how it trades", h1),
-      P("Handover guide · rule set <b>S05</b> · 13 Dec 2026 · open the desk at <b>http://localhost:8000</b>", small), Spacer(1, 5)]
+      P("Handover guide · rule set <b>S05</b> · entries 9:20–14:45, close 15:15 · 13 Dec 2026 · open the desk at <b>http://localhost:8000</b>", small), Spacer(1, 5)]
 
 S += [P("1. What the desk does, in one paragraph", h2),
       P("The desk watches NIFTY all day using <b>Groww data only</b>. Every 5 minutes, when a candle closes, it checks a "
@@ -71,11 +71,11 @@ S += [P("1. What the desk does, in one paragraph", h2),
 
 S += [P("2. Timings (every trading day, Mon–Fri)", h2),
       table([["Time", "What happens"],
-             ["Before 9:15", "Open the desk and click <b>Authorize with Groww</b> (log in on groww.in). Without this the desk is blind."],
-             ["9:15 – 9:35", "No trades. The desk marks the <b>day range</b>: the high of 9:15–9:35 = <b>resistance</b>, the low = <b>support</b>."],
-             ["9:35 – 14:30", "<b>Trades are taken</b> whenever a setup matches (no limit on how many, one at a time)."],
-             ["14:30", "<b>Last new entry.</b> After this the desk only watches; any “watched” trades are shown dimmed and not counted."],
-             ["15:00", "<b>Every open trade is closed</b>, win or lose (hard rule)."]],
+             ["Before 9:15", "Open the desk and click <b>Authorize with Groww</b> (log in on groww.in); 30–40 min early is fine. Without this the desk is blind."],
+             ["9:15 – 9:20", "<b>Watching only</b>, no trades."],
+             ["9:20 – 14:45", "<b>Trades are taken</b> whenever a setup matches (no limit on how many, one at a time). The <b>day range</b> is marked from 9:15–9:35 (high = <b>resistance</b>, low = <b>support</b>), so setups that need it start from 9:35."],
+             ["14:45", "<b>Last new entry.</b> After this the desk only watches; any “watched” trades are shown dimmed and not counted."],
+             ["15:15", "<b>Every open trade is closed</b>, win or lose (hard rule)."]],
             [26 * mm, 154 * mm])]
 
 S += [P("3. When it takes a trade: the 6 setups (S05)", h2),
@@ -108,7 +108,7 @@ S += [P("5. How it exits (all in OPTION premium points)", h2),
              ["<font color='#1f9d4c'><b>Target (trend day)</b></font>",
               "If NIFTY has moved strongly in the trade's direction since 9:15 (net move ≥ 35% of the day's range), the target is the "
               "first resistance on the option's own 5-min chart, at least +25 and at most +60 points.", "Target between ₹225 and ₹260"],
-             ["<b>Time</b>", "Anything still open at <b>15:00</b> is closed at the market price.", ""],
+             ["<b>Time</b>", "Anything still open at <b>15:15</b> is closed at the market price.", ""],
              ["<b>Trailing stop</b>", "<b>OFF</b> by default (can be switched on in Settings).", ""]],
             [36 * mm, 88 * mm, 56 * mm])]
 
@@ -147,7 +147,7 @@ S += [P("7. Guardrails (safety limits)", h2),
              ["Premium per option", "max <b>₹250</b>"],
              ["Day profit / loss stop, trades per day, cool-down", "<b>None</b> (removed on 10 Dec). Every valid setup is traded."],
              ["Stop trading button", "<b>Hard stop</b>: no new trades, Live switched off. Open trades still exit by their rules."],
-             ["Square-off", "<b>15:00</b> every day"]],
+             ["Square-off", "<b>15:15</b> every day"]],
             [52 * mm, 128 * mm])]
 
 S += [P("8. Going LIVE (real money)", h2)]
@@ -159,15 +159,15 @@ S += B(["Only the account owner switches Live on, on the <b>/live</b> page: past
 
 S += [KeepTogether([P("9. Please pay attention to", h2), box(B([
     "<b>Log in to Groww every morning before 9:15</b> (Authorize with Groww). An expired login = no data = no trades.",
-    "Keep the Mac awake, the internet on and the desk page open in a browser during 9:15–15:00.",
-    "<b>At 15:00 open the Groww app and check that every position is closed.</b> Live orders are NRML: a position the desk "
+    "Keep the Mac awake, the internet on and the desk page open in a browser during 9:15–15:15.",
+    "<b>At 15:15 open the Groww app and check that every position is closed.</b> Live orders are NRML: a position the desk "
     "fails to close <b>stays open overnight</b>.",
-    "If you place a trade by hand, <b>you</b> must also place its stop loss and target, and close it by 15:00.",
+    "If you place a trade by hand, <b>you</b> must also place its stop loss and target, and close it by 15:15.",
     "If the premium has already moved far from “Buy at”, it is not the same trade any more; the rules were tested at the desk's price.",
     "<b>Losses are normal.</b> In the 6-month test nearly half of the trades did not reach the target; the profit came from targets "
     "being hit a little more often. Tuesday (expiry day) premiums move very fast.",
     "Past results: S05 on 22 Jun–11 Dec 2026, 256 trades, 54% hit target, about ₹88,000 profit per lot, worst "
-    "fall ₹7,300, every month positive. <b>This is a backtest, not a promise.</b> SEBI: about 9 in 10 F&amp;O traders lose money.",
+    "fall ₹7,300, every month positive (tested with the old 9:35–14:30 entries, 15:00 close). <b>This is a backtest, not a promise.</b> SEBI: about 9 in 10 F&amp;O traders lose money.",
     "Market holidays are not checked by the desk. New? Use the <b>Practice day</b> button first (fake data, no orders).",
 ]), AMBER, colors.HexColor("#fff7e8"))])]
 

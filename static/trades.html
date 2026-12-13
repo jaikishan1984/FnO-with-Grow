@@ -113,7 +113,7 @@ const inr = (n, sign) => (n == null ? "—" : (sign && n > 0 ? "+" : "") + (n < 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const bold = (x) => esc(x || "").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
 const cls = (x) => x > 0 ? "pos" : x < 0 ? "neg" : "";
-const H = () => (D && D.hours) || { open: "9:15", close: "15:30", last_entry: "14:30", first_hour_end: "10:30", observe_square_off: "15:29" };
+const H = () => (D && D.hours) || { open: "9:15", close: "15:30", last_entry: "14:45", first_hour_end: "10:30", observe_square_off: "15:29" };
 const KIND = { taken: "Counted", get watched() { return `Watched after ${H().last_entry} · not counted`; }, missed: "Missed · desk off" };
 const hm = (s) => new Date((s + IST) * 1000).toISOString().slice(11, 16);
 let D = null, filter = "all";

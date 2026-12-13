@@ -137,7 +137,7 @@ function chargesTable(T) {
   </table><div class="faint" style="margin-top:6px">Charges are estimates from config/charges.yaml (₹20/order brokerage, STT 0.1% on sell, NSE 0.03503%, SEBI, IPFT, stamp 0.003% on buy, GST 18%). Check one Groww contract note and edit the file if they differ. Open trades are priced as if sold now.</div></details>`;
 }
 // user, 2026-12-11: each instrument's own hours (Natural Gas 9:00–23:55, last entry 22:30); NIFTY's are the defaults
-const H = () => (S && S.instrument && S.instrument.hours) || { open: "9:15", close: "15:30", last_entry: "14:30", opening_end: "9:30", first_hour_end: "10:30", observe_square_off: "15:29" };
+const H = () => (S && S.instrument && S.instrument.hours) || { open: "9:15", close: "15:30", last_entry: "14:45", opening_end: "9:30", first_hour_end: "10:30", observe_square_off: "15:29" };
 const KIND = { taken: ["Counted", "b-taken"], missed: ["Missed · desk off", "b-missed"], get watched() { return [`Watched after ${H().last_entry} · not counted`, "b-watched"]; } };
 function renderGlitches() {
   const G = S.glitches || [];

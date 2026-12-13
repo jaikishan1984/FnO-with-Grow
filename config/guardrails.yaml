@@ -26,7 +26,7 @@ max_daily_loss_inr: 0        # user, 2026-12-10: 0 = no day stop. Was −₹2,50
 max_premium_per_unit_inr: 250 # never pick a strike whose premium is above this
 cooldown_minutes_after_loss: 0   # user, 2026-12-10: no cool-down. Was 15
 signal_valid_seconds: 120    # an unapproved signal expires after this
-square_off_at: "15:00"       # user, 2026-12-10: HARD — every open trade is closed at 15:00. Was 15:20 (R10)
+square_off_at: "15:15"       # user, 2026-12-13: HARD — every open trade is closed at 15:15. Was 15:00 (2026-12-10), 15:20 (R10)
 product: MIS                 # intraday
 order_type: LIMIT            # R9 limit orders, not market (needs live option price from Groww)
 

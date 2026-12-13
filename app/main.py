@@ -1107,7 +1107,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
                 "lines": [what, f"₹{last['entry_premium']:.2f} → ₹{last['exit_premium']:.2f}  ({last['pnl_pts']:+.2f} pts, ₹{last['pnl_inr']:+,.0f})  · reason: {last['exit_reason']}"],
                 "watching": next_entry_box(t, rules, guard, in_trade=False)}
     if live and not is_market_open(t):
-        return {"tone": "idle", "title": "Market closed", "lines": [f"{inst.I['exchange']} opens {OPEN_L} on the next trading day; entries {rules.get('session', {}).get('no_entry_before', '09:35')}–{rules.get('session', {}).get('no_entry_after', '14:30')}, every open trade closed at {guard.get('square_off_at', '15:00')} ({OPEN_L}–{inst.label(inst.plus(inst.HOURS['open'], 15))} is watching only).",
+        return {"tone": "idle", "title": "Market closed", "lines": [f"{inst.I['exchange']} opens {OPEN_L} on the next trading day; entries {rules.get('session', {}).get('no_entry_before', '09:35')}–{rules.get('session', {}).get('no_entry_after', '14:30')}, every open trade closed at {guard.get('square_off_at', '15:00')} ({OPEN_L}–{rules.get('session', {}).get('no_entry_before', '09:20')} is watching only).",
                 "The day's trades and report stay below."]}
     friendly = {"max trades": "You've taken today's maximum number of trades.", "loss limit": "Daily loss limit reached: stop for today.",
                 "profit target": "Daily profit target reached: well done, stop for today.", "kill switch": "You pressed “Stop trading today”. Click “Start trading again” (top right) to resume."}

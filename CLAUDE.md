@@ -265,3 +265,8 @@ failed 3×: blinking red "PLACE IT MANUALLY") · pending · paper. EXIT pop-up w
 SELL now"); "Groww data stopped" pop-up when market data stops in market hours (no token, desk error, no data > 90 s).
 Acknowledged per trade+phase in localStorage; entries older than 30 min and exits older than 15 min don't pop on page load.
 S05 stays the desk's rule set (user, 2026-12-13, after the 6-month study research/s05/, docs/NIFTY_S05_combinations_Jun-Dec.xlsx).
+TIMES (user, 2026-12-13, supersede 9:35 / 14:30 / 15:00 above): 9:15–9:20 observe only; counted entries from the 9:20
+candle close to 14:45 (session no_entry_before/after, every setup `until`, inst.HOURS first_entry/last_entry); every open
+trade closed at 15:15 HARD (guardrails square_off_at, exits.square_off, HOURS square_off). Day range stays 9:15–9:35
+(orb_minutes 20), so S/R, breakout and ORB setups can only fire from 9:35. Watched 14:46–15:20, closed 15:29. S05 was
+tested with the old times. Old files: data/research/{rules,guardrails}.before-2026-12-13-times.yaml.
