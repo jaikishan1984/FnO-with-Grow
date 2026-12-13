@@ -1799,10 +1799,10 @@ def _live_steps() -> tuple[list, dict]:
         steps.append(("done", "Groww data connected", "Prices, candles and the option chain come from Groww, so signals can form.", ""))
     else:
         steps.append(("bad", "Connect Groww data", "The desk has no Groww data login, so no signals can form. Click "
-                      "<b>Authorize with Groww</b> on the desk's main page.", '<a class="btn" href="/">Open the desk</a>'))
+                      "<b>Authorize with Groww</b> on the desk's main page.", f'<a class="btn" href="/?i={inst.KEY}">Open the desk</a>'))
     if effective_guard().get("kill_switch"):
         steps.append(("bad", "“Stop trading today” is pressed", "No new trades today. Click <b>Start trading again</b> on the desk "
-                      "if you want trades.", '<a class="btn" href="/">Open the desk</a>'))
+                      "if you want trades.", f'<a class="btn" href="/?i={inst.KEY}">Open the desk</a>'))
     else:
         steps.append(("done", "Trading not stopped", "“Stop trading today” is not pressed.", ""))
     ses = inst.session(now())
@@ -1860,7 +1860,7 @@ def _live_page(msg: str = "", err: str = "") -> HTMLResponse:
             + (f'<div class="flash ok">{e(msg)}</div>' if msg else "") + (f'<div class="flash err">{e(err)}</div>' if err else "")
             + top + f'<div class="steps">{rows}</div>' + switch + how
             + (f'<details><summary>Recent live alerts ({len(v["alerts"])})</summary>{alerts}</details>' if alerts else "")
-            + '<a class="btn alt" href="/">Back to the desk</a>')
+            + f'<a class="btn alt" href="/?i={inst.KEY}">Back to the desk</a>')   # ?i=: the gateway's bare "/" is the home page
     extra = ("<style>.box{width:min(560px,94vw)}.banner{border-radius:12px;padding:10px 12px;font-weight:600;font-size:14px;margin:10px 0}"
              ".banner.live{background:#ff453a;color:#fff}.banner.ok{background:rgba(48,209,88,.15);color:#30d158}"
              ".banner.warn{background:rgba(255,159,10,.14);color:#ffb340}.banner.bad{background:rgba(255,69,58,.15);color:#ff6961}"

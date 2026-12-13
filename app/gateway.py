@@ -569,7 +569,7 @@ def _home_page(items: list[dict], chosen: list[str] | None, who: dict | None = N
           <div class="nm">{escape(x['name'])}</div><div class="price">{price}</div>
           <div class="mk {'open' if is_open else 'off'}">{'🟢 Open now' if is_open else '⏰ Opens soon' if ses.get('phase') == 'preopen' else '⚫ Off hours'}</div>
           <div class="hr">{escape(ses.get('exchange') or '')} · {escape(ses.get('hours') or '')}</div>
-          {'' if is_open else f'<div class="hr">{escape((ses.get("status") or "").replace("Off hours · not available to trade now · ", ""))}</div>'}
+          {'' if is_open else f'<div class="hr">{escape((ses.get("status") or "").replace("Off hours · ", ""))}</div>'}
           <div class="ds {state[0]}">{escape(state[1])}</div>{warn}</label>""")
     paused_cards = [f"""<div class="card paused"><div class="nm">{escape(instrument.ALL[k]['name'])}</div>
           <div class="hr">{escape((instrument.ALL[k].get('exchange_hours') or {}).get('label', ''))}</div>

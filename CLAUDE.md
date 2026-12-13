@@ -276,3 +276,7 @@ candle close to 14:45 (session no_entry_before/after, every setup `until`, inst.
 trade closed at 15:15 HARD (guardrails square_off_at, exits.square_off, HOURS square_off). Day range stays 9:15–9:35
 (orb_minutes 20), so S/R, breakout and ORB setups can only fire from 9:35. Watched 14:46–15:20, closed 15:29. S05 was
 tested with the old times. Old files: data/research/{rules,guardrails}.before-2026-12-13-times.yaml.
+BUTTONS ALWAYS ON (user, 2026-12-13, supersedes "Market-hours controls" above): Start/Stop trading and Paper/Live show at
+every hour, also at night and weekends, so the Groww Live connection (token, IP, segment, balance) can be tested the
+evening before. `inst.session()` returns can_trade True always (`market_can_trade` keeps the old 15-min-before-open
+value); /api/kill accepts START any time. Entries still follow the rules' session times, so nothing trades off hours.

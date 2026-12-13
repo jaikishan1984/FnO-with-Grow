@@ -156,7 +156,8 @@ def groww_paste_page(authorize_url: str, error: str = "") -> HTMLResponse:
             f'<a class="btn" href="{escape(authorize_url)}" target="_blank" rel="noopener">Open Groww login</a>'
             + (f'<div class="err">{escape(error)}</div>' if error else "")
             + '<form method="post" action="/auth/paste"><textarea name="url" placeholder="http://localhost:52155/oauth/callback?code=…&amp;state=…"></textarea>'
-            '<button>Finish login</button></form><a class="btn alt" href="/">Back to the desk</a>')
+            '<button>Finish login</button></form>'
+            f'<a class="btn alt" href="/?i={escape(os.environ.get("DESK_INSTRUMENT", "NIFTY"))}">Back to the desk</a>')
     return HTMLResponse(PAGE.format(title="Connect Groww", body=body), 400 if error else 200)
 
 

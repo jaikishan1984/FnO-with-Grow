@@ -84,13 +84,17 @@ def session(t: float) -> dict:
     elif pre:
         status = f"Opens in {-int(-(nxt - n).total_seconds() // 60)} min ({_ampm(EXCH['open'])}) · get ready"
     else:
-        status = f"Off hours · not available to trade now · opens {when}, {_ampm(EXCH['open'])}"
+        status = f"Off hours · market opens {when}, {_ampm(EXCH['open'])}"
     unlock = nxt - timedelta(minutes=PREOPEN_MIN)
     hours = f"{_ampm(EXCH['open'])} – {_ampm(EXCH['close'])}"
     note = EXCH.get("note") or (f"an index contract stops at {_ampm(EXCH['expiry_close'])} on its expiry day" if EXCH.get("expiry_close") else "")
     desk = f"entries {_ampm(HOURS['first_entry'])} – {_ampm(HOURS['last_entry'])}, every trade closed by {_ampm(HOURS['square_off'])}"
     return {"open": is_open, "exchange": EXCH["label"], "hours": hours, "note": note, "status": status, "desk": desk,
-            "expiry_day": exp_day, "holidays_checked": False, "can_trade": is_open or pre,
+            "expiry_day": exp_day, "holidays_checked": False,
+            # user, 2026-12-13: Start/Stop trading and Paper/Live are ALWAYS available (also at night, to test the Groww Live
+            # connection before the next day). Was: only from PREOPEN_MIN before the open (2026-12-11). No trade is taken off
+            # hours anyway: entries follow the rules' session times.
+            "can_trade": True, "market_can_trade": is_open or pre,
             "phase": "open" if is_open else "preopen" if pre else "closed", "opens_ts": nxt.timestamp(),
             "opens_label": f"{when}, {_ampm(EXCH['open'])}", "unlock_label": f"{when}, {_ampm(unlock.strftime('%H:%M'))}",
             "opens_day": day, "opens_time": _ampm(EXCH["open"]), "unlock_time": _ampm(unlock.strftime("%H:%M")),
