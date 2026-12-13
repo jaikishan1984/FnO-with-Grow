@@ -35,7 +35,7 @@
 #tpop .more{color:#98989f;font-size:12px;text-align:center;padding:0 20px 12px}`;
   // user, 2026-12-13 (2): no flashing (no tab-title blink, no blinking bar, no re-animation); a ✕ close button; the pop-up
   // stays on screen until it is closed; a continuous alarm sound plays until then.
-  let box, shownKey = null, lastHtml = "", ctx = null, alarm = null;
+  let box, shownKey = null, lastHtml = "", ctx = null, alarm = null, lastDry = null;
   const seen = {};                       // every pop-up shown, kept until closed even if the trade/data state moves on
 
   function ensure() {
@@ -139,6 +139,11 @@
   window.tradePop = function (S) {
     if (!S) return;
     ensure();
+    if (lastDry !== null && lastDry !== !!S.dry_run) {   // practice day started/ended: its pop-ups are not real trades
+      for (const k in seen) delete seen[k];
+      shownKey = null; lastHtml = "";
+    }
+    lastDry = !!S.dry_run;
     const { cur, more } = pick(S);
     if (!cur) { box.hidden = true; shownKey = null; lastHtml = ""; stopAlarm(); return; }
     const isNew = shownKey !== cur.k;
