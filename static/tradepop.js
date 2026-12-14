@@ -68,6 +68,7 @@
   // data stopped); a normal entry/exit pop-up plays ONE chime. Closing the pop-up always stops the sound.
   const urgent = (x) => x.kind === "feed" || !!(x.a && x.a.action === "manual");
   const chimed = new Set();
+  const FEED_RING_MS = 5000, FEED_SHOW_MS = 15000, feedTimers = {};   // Groww-data warning: ring 5 s, show 15 s
   function startAlarm() { if (!alarm) { ring(); alarm = setInterval(ring, 1300); } }
   function stopAlarm() { if (alarm) { clearInterval(alarm); alarm = null; } }
   const soundOff = () => !ctx || ctx.state !== "running";
@@ -109,6 +110,7 @@
         <div class="rows"><div class="r"><span class="k">Why</span><span class="v">${esc(x.f.why)}</span></div>
         <div class="r"><span class="k">What to do</span><span class="v">Watch NIFTY in the Groww app yourself; if the login expired,
         click Authorize with Groww on this page.</span></div></div>
+        <div class="more">This warning closes by itself in 15 seconds.</div>
         <div class="btns"><button class="ok" data-ack="${esc(x.k)}">OK, I'm watching</button></div></div>`;
     }
     const a = x.a, call = a.side === "CE", c = call ? "#1f9d4c" : "#d93025";
@@ -168,6 +170,7 @@
         const k = b.dataset.ack, id = k.split(":")[0];
         localStorage.setItem(ackKey(S, k), "1");
         if (!k.endsWith(":exit") && !k.startsWith("feed:")) ["entry", "manual"].forEach((p) => localStorage.setItem(ackKey(S, `${id}:${p}`), "1"));
+        (feedTimers[k] || []).forEach(clearTimeout); delete feedTimers[k];
         delete seen[k]; shownKey = null; lastHtml = ""; stopAlarm(); window.tradePop(S);
       });
       box.querySelectorAll("[data-copy]").forEach((b) => b.onclick = async () => {
@@ -175,6 +178,18 @@
       });
     }
     box.hidden = false;
+    // user, 2026-12-14: the "Groww data stopped" warning rings for 5 s only and closes itself after 15 s
+    if (cur.kind === "feed") {
+      if (isNew && !feedTimers[cur.k]) {
+        const k = cur.k;
+        startAlarm();
+        feedTimers[k] = [setTimeout(stopAlarm, FEED_RING_MS), setTimeout(() => {
+          localStorage.setItem(ackKey(S, k), "1"); delete seen[k]; delete feedTimers[k];
+          if (shownKey === k) { shownKey = null; lastHtml = ""; stopAlarm(); box.hidden = true; }
+        }, FEED_SHOW_MS)];
+      }
+      return;
+    }
     if (urgent(cur)) startAlarm();        // automation failed: keeps ringing every 1.3 s until the pop-up is closed
     else { stopAlarm(); if (!chimed.has(cur.k) && !soundOff()) { chimed.add(cur.k); ring(); } }   // normal: one chime
   };

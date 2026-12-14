@@ -145,7 +145,7 @@ S[-1].setStyle(TableStyle([("SPAN", (0, 0), (1, 0)), ("SPAN", (2, 0), (3, 0))]))
 S += B(["<b>Copy order</b> copies the whole order as one line. <b>X (top right), Got it or I placed it</b> closes the pop-up; the sound stops at once. If the browser blocks sound, the pop-up says so: click it once.",
         "<b>EXIT pop-up:</b> when the desk closes a trade it pops “EXIT · SELL …”. If you bought by hand, <b>sell it in Groww then</b>.",
         "<b>“Groww data stopped” pop-up</b> (orange): the desk can't see the market (login expired, error, or no data for 90 s), "
-        "so it <b>cannot find new trades</b>. Click Authorize with Groww again and watch NIFTY in the Groww app.",
+        "so it <b>cannot find new trades</b>. It rings for 5 seconds and closes by itself after 15 seconds. Click Authorize with Groww again and watch NIFTY in the Groww app.",
         "The screen pop-up needs the desk page open in a browser; the Mac notification works even if it isn't."])
 
 S += [P("7. Guardrails (safety limits)", h2),

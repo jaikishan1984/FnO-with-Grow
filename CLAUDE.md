@@ -263,7 +263,8 @@ target ₹ (pts + why), lots × lot size, Copy order, plus a Mac notification (`
 (no tab-title blink, no blinking bar, card rebuilt only when its text changes); ✕ close button; a pop-up once shown stays
 until closed (even if the trade closes or data comes back). Sound (user, 2026-12-13 (3)): normal entry/exit = ONE chime;
 continuous alarm (burst every 1.3 s) ONLY when automation failed (action manual: order failed/skipped/not sent, SELL
-failed, or Groww data stopped), and a failure pop-up jumps in front; closing stops it at once. Practice-day pop-ups clear
+failed), and a failure pop-up jumps in front; closing stops it at once. The "Groww data stopped" (feed) pop-up
+(user, 2026-12-14) rings 5 s only and closes itself after 15 s (FEED_RING_MS / FEED_SHOW_MS in tradepop.js). Practice-day pop-ups clear
 when the practice day starts/ends;
 if the browser blocks audio the card says "click here once" (first click anywhere unlocks it).
 Order status per trade: placed (Groww took it) · manual (Live ON but failed / skipped / not sent within 30 s, or the SELL
