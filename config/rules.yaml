@@ -410,6 +410,10 @@ exits:
   trend_day:
     min_efficiency: 0.35           # trend day = NIFTY's net move 9:15 → signal candle ≥ 35% of the day's range,
                                    #   in the trade's direction (CALL up, PUT down)
+  cut:                             # EARLY CUT (user, 2026-12-15): S05 + indicator trades (not the scalp), while the premium is
+    enabled: true                  #   below the buy price, on a 5-min close: the entry candle's low (CALL; PUT: high) is broken
+                                   #   AND Supertrend 5m turned against the trade OR NIFTY is back past today's 9:15 open → sell
+                                   #   now instead of waiting for −25. 135 days: ₹1,07,800 → ₹1,18,200/lot, both halves better.
   step_stop:                       # STEP STOP (user, 2026-12-15): only trades with the bigger trend-day target (chart
     enabled: true                  #   level); every +15 option pts reached the stop rises 15 (+15 → buy price, +30 → +15 …),
     points: 15                     #   target unchanged. Scalp / indicator / normal-day trades keep their fixed stop.

@@ -186,8 +186,10 @@ STEP_DEFAULT = {"enabled": False, "points": 15}
 
 def step_apply(plan_: dict, entry: float, ex: dict) -> dict:
     sc = {**STEP_DEFAULT, **(ex.get("step_stop") or {})}
-    if not sc["enabled"] or plan_.get("trail") or plan_["target_kind"] == "normal":
-        return plan_
+    tg = ex.get("target") or {}
+    fixed = _amount(entry, tg.get("unit", "pct"), tg.get("normal", 25))
+    if not sc["enabled"] or plan_.get("trail") or plan_["target_kind"] == "normal" or plan_["target_pts"] <= fixed + 0.01:
+        return plan_  # only a target BIGGER than the fixed one (trend day with no chart level → +25 → fixed stop)
     n = float(sc["points"])
     return {**plan_, "trail": {"mode": "step", "points": n},
             "target_why": plan_["target_why"] + f" · stop steps up {n:g} pts for every +{n:g} (buy price at +{n:g})"}

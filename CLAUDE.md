@@ -336,3 +336,11 @@ reached the stop rises 15 (+15 → buy price, +30 → +15 …), target unchanged
 (1-min BS premiums, 135 days): ₹1,00,504 → ₹1,07,800, both halves better. Tested and REJECTED: 2-candle (10-min) early cut
 (−8…−15, all ≤ baseline), target +10 when near it fast (Jun–Sep worse), step stop on every trade (Oct–Dec worse; user
 wants it on bigger targets only). Scalp exits unchanged. Old file data/research/rules.before-2026-12-15-step-stop.yaml.
+EARLY CUT (user, 2026-12-15: "cut the loss early by price action, don't give the full stop"): `exits.cut.enabled` +
+`trading.trade_broken` in Desk.mark (also runs in the catch-up replay): S05 + indicator trades (not scalp), on each 5-min
+close after entry while the premium is below the buy price: entry candle's low (CALL; PUT high) broken AND (Supertrend 5m
+against OR NIFTY back past today's 9:15 open) → exit at the LTP, reason "early cut (…)". Live: desk exit = cancel OCO + SELL.
+135-day study: ₹1,07,800 → ₹1,18,200, both halves better, 104 cuts avg −14.6 pts. Desk replay 10 Nov–15 Dec: ₹29,921 →
+₹31,093; 14 Dec worse (a cut trade would have hit target). Single checks (EMA 9 lost, 2 candles against, strong candle
+against, any 2 of 7) all lost money. Step stop fixed to targets > the fixed +25 only. Old file
+data/research/rules.before-2026-12-15-early-cut.yaml.
