@@ -156,6 +156,7 @@ class Desk:
             # S05 (user, 2026-12-13): stop / target in % (or pts) of the entry premium; trend day → first CE/PE chart level
             bars = option_bars(opt["symbol"]) if option_bars else None
             pl = exits.trail_apply(exits.plan(lv["entry_premium"], side, ex, bars_5m, bars, now), lv["entry_premium"], ex)
+            pl = exits.step_apply(pl, lv["entry_premium"], ex)  # step stop on trend-day targets (user, 2026-12-15)
             e, d = lv["entry_premium"], abs(opt.get("delta") or 0.5)
             sg = 1 if side == "CE" else -1
             lv.update(target_pts=pl["target_pts"], sl_pts=pl["sl_pts"], target_premium=round(e + pl["target_pts"], 2),

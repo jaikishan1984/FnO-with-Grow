@@ -176,6 +176,23 @@ def trail_apply(plan_: dict, entry: float, ex: dict) -> dict:
                           f"{tc['distance']:g} pts under the high, {tc['tight']:g} after T1 +{t1:.1f}; ceiling +{max(cap, t1):.1f}"}
 
 
+# ── step stop (user, 2026-12-15) ──────────────────────────────────────────────────────────────────────────────────
+# `exits.step_stop` = {enabled, points 15}: only for trades whose target came from the trend-day rule (chart level /
+# trend target, i.e. bigger than the fixed one); fixed-target trades (scalp, indicator setup, normal days) are untouched.
+# Every +15 option pts the premium has reached, the stop rises 15: +15 → stop at the buy price, +30 → +15, +45 → +30 …
+# The target stays the chart target. 135-day test: ₹1,00,504 → ₹1,07,800/lot, both halves better.
+STEP_DEFAULT = {"enabled": False, "points": 15}
+
+
+def step_apply(plan_: dict, entry: float, ex: dict) -> dict:
+    sc = {**STEP_DEFAULT, **(ex.get("step_stop") or {})}
+    if not sc["enabled"] or plan_.get("trail") or plan_["target_kind"] == "normal":
+        return plan_
+    n = float(sc["points"])
+    return {**plan_, "trail": {"mode": "step", "points": n},
+            "target_why": plan_["target_why"] + f" · stop steps up {n:g} pts for every +{n:g} (buy price at +{n:g})"}
+
+
 def trail_update(p: dict, high: float) -> float | None:
     """New stop for an open trailing trade after the premium reached `high` (None = unchanged)."""
     tr = p.get("trail")
@@ -184,6 +201,10 @@ def trail_update(p: dict, high: float) -> float | None:
     e = p["entry_premium"]
     peak = max(p.get("trail_peak") or e, high)
     p["trail_peak"] = round(peak, 2)
+    if tr.get("mode") == "step":
+        m = int((peak - e) // tr["points"])
+        want = round(e + tr["points"] * (m - 1), 2) if m >= 1 else None
+        return want if want is not None and want > p["sl_premium"] else None
     if peak - e < tr["start"]:
         return None
     t1 = p.get("t1_premium")

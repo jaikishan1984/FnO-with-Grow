@@ -90,11 +90,13 @@ S += [P("5. How it exits (option premium points)", h2),
              ["<b>Opening scalp</b>", R_("−15 pts"), G("+30 pts") + " (1:2, same every day)", "15:15 close"],
              ["<b>Indicator setup</b>", R_("−25 pts"), G("+25 pts") + " (fixed)", "15:15 close"],
              ["<b>S05, normal day</b>", R_("−25 pts"), G("+25 pts"), "15:15 close"],
-             ["<b>S05, trend day with the trade</b>", R_("−25 pts"),
-              G("first resistance on the option's own 5-min chart") + ", between +25 and +60", "trend day = NIFTY moved ≥ 35% of the day's range the trade's way since 9:15"]],
+             ["<b>S05, trend day with the trade</b>", R_("−25 pts, then steps up"),
+              G("first resistance on the option's own 5-min chart") + ", between +25 and +60",
+              "every +15 reached, the stop rises 15 (₹80 buy: ₹95 → stop ₹80, ₹110 → ₹95)"]],
             [40 * mm, 22 * mm, 66 * mm, 52 * mm]),
       P("Live (Groww): BUY at market, then Groww holds the stop and target together (OCO); the desk sells at 15:15 or on its own exit. "
-        "Trailing stop exists but is OFF. Every entry and exit pops up on the screen; a failed order rings until closed.", small)]
+        "Trailing stop exists but is OFF. Every entry and exit pops up on the screen; a failed order rings until closed. "
+        "Tested and rejected (15 Dec): a 2-candle early cut, and stretching targets +10 when they come fast.", small)]
 
 S += [P("6. What the numbers say (1 lot, after charges, Groww history; backtests, not promises)", h2),
       table([["", "Trades", "Hit target", "Break-even needs", "Profit", "Worst fall"],
@@ -126,7 +128,7 @@ S += [KeepTogether([P("8. How the desk improves your return, day by day", h2), b
     "<b>Premium charts (your idea):</b> a premium that holds near the buy price for 3–5 min without decaying, with the target at "
     "its last high. Groww keeps no price history for expired weekly options, so it can't be back-tested yet; the desk records "
     "ATM/ITM CE and PE premiums every 2 s (data/pulse, since 9 Dec) and will test it after ~20 trading days.",
-    "<b>Next to test:</b> (1) the expiry-day stop above; (2) the desk sometimes reads a candle before Groww finalises it (12:35 "
+    "<b>Done 15 Dec:</b> step stop on bigger targets (+₹7,300 on 135 days). <b>Next to test:</b> (1) the expiry-day stop above; (2) the desk sometimes reads a candle before Groww finalises it (12:35 "
     "PUT on 14 Dec); (3) a lower room rule for S05 after 10:15; (4) 2 lots on trend days only.",
 ]), AMBER, colors.HexColor("#fff7e8"))])]
 

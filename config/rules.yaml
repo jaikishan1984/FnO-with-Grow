@@ -410,6 +410,11 @@ exits:
   trend_day:
     min_efficiency: 0.35           # trend day = NIFTY's net move 9:15 → signal candle ≥ 35% of the day's range,
                                    #   in the trade's direction (CALL up, PUT down)
+  step_stop:                       # STEP STOP (user, 2026-12-15): only trades with the bigger trend-day target (chart
+    enabled: true                  #   level); every +15 option pts reached the stop rises 15 (+15 → buy price, +30 → +15 …),
+    points: 15                     #   target unchanged. Scalp / indicator / normal-day trades keep their fixed stop.
+                                   #   135-day test: ₹1,00,504 → ₹1,07,800/lot, both halves better. Old file
+                                   #   data/research/rules.before-2026-12-15-step-stop.yaml
   trailing:                        # TRAILING STOP, TREND-DAY trades only (choppy-day trades keep fixed target + stop)
     enabled: false
     points: 10                     # trail by 10 option pts: after +10 the stop moves to entry (no loss), then stays 10 pts

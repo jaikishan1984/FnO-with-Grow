@@ -330,3 +330,9 @@ Jun–Sep. All three together (one at a time): 476 trades ≈ ₹1,03,500. Engin
 (premium holds near the buy price 3–5 min, target = its last high) can't be back-tested (no expired option history); to test
 on data/pulse after ~20 days. PDF docs/Nifty_Desk_How_It_Decides.pdf (make_decides_pdf.py). Old file
 data/research/rules.before-2026-12-15-indicators.yaml.
+STEP STOP (user, 2026-12-15): `exits.step_stop {enabled: true, points: 15}` (`exits.step_apply`, `trail` mode "step" in
+`trail_update`): only trades whose target came from the trend-day rule (target_kind chart/trend); every +15 option pts
+reached the stop rises 15 (+15 → buy price, +30 → +15 …), target unchanged; exit reason shows as "trailing stop". Test
+(1-min BS premiums, 135 days): ₹1,00,504 → ₹1,07,800, both halves better. Tested and REJECTED: 2-candle (10-min) early cut
+(−8…−15, all ≤ baseline), target +10 when near it fast (Jun–Sep worse), step stop on every trade (Oct–Dec worse; user
+wants it on bigger targets only). Scalp exits unchanged. Old file data/research/rules.before-2026-12-15-step-stop.yaml.
