@@ -25,7 +25,7 @@ OPS = {
 }
 UNARY = {"rising", "falling"}
 OPERAND = re.compile(r"^(close|open|high|low|supertrend_dir|prev_day_high|prev_day_low|orb_high|orb_low|opening_signal"
-                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down|rsi_chg|macd_atr|range_atr|body|sup_dist|res_dist|close_pos|first_body|prev_high|prev_low|prev2_high|prev2_low|run_up|run_down"
+                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down|rsi_chg|macd_atr|range_atr|body|sup_dist|res_dist|close_pos|first_body|prev_high|prev_low|prev2_high|prev2_low|run_up|run_down|day_eff"
                      r"|(ema|rsi|atr)_(\d+))$")
 TFS = {**TF_SECONDS, "fut5m": 300}  # fut5m = NIFTY futures 5m candles (have volume → VWAP)
 
@@ -85,6 +85,15 @@ class Series:
         elif name in ("prev_high", "prev_low"):  # the previous candle's high / low (breaking it = momentum)
             k = name[5]
             s = [None] + [b[k] for b in c[:-1]]
+        elif name == "day_eff":  # user, 2026-12-15 ("sentiment from the morning"): (close − 9:15 open) / day range so far,
+            # signed: +0.35 = NIFTY kept 35% of today's range going UP, −0.35 = down
+            s, day, o, hi, lo = [], None, None, None, None
+            for b in c:
+                d = ist_date(b["t"])
+                if d != day:
+                    day, o, hi, lo = d, b["o"], b["h"], b["l"]
+                hi, lo = max(hi, b["h"]), min(lo, b["l"])
+                s.append((b["c"] - o) / (hi - lo) if hi > lo else 0.0)
         elif name in ("run_up", "run_down"):  # user, 2026-12-15: 1 = the move is continuous: the previous candle broke
             # its own previous high (up) / low (down) with no lower low / higher high; on the 9:20 candle the previous one
             # is the day's first candle, which counts as the start of the run (its colour is checked by first_body)
@@ -272,6 +281,7 @@ class Engine:
             return []
         wd = close_time.strftime("%a")  # Mon, Tue …
         hits = []
+        sc_cache = None
         bias = self.day_bias(series, entry_idx)
         only = bias["side"] if bias and cfg.get("day_bias", {}).get("filter") else None
         for setup in cfg.get("setups", []):
@@ -283,6 +293,18 @@ class Engine:
             if nb and (close_time.hour, close_time.minute) < _hhmm(nb):
                 continue
             details, ok = [], True
+            vt = setup.get("votes")  # user, 2026-12-15: indicator setup: ≥ need of the core strength indicators agree
+            if vt:
+                if "15m" not in series:
+                    continue
+                if sc_cache is None:
+                    sc_cache = strength.score(series, entry_idx, cfg)
+                me, other = (sc_cache["core_CE"], sc_cache["core_PE"]) if setup["side"] == "CE" else (sc_cache["core_PE"], sc_cache["core_CE"])
+                v_ok = me >= vt.get("need", 9) and other <= vt.get("max_opposite", 1)
+                details.append({"tf": "5m", "a": f"indicators for {setup['side']}", "op": "gte", "b": vt.get("need", 9),
+                                "a_val": me, "b_val": vt.get("need", 9), "pass": v_ok,
+                                "note": f"{me}/{sc_cache['core_total']} agree, {other} against (max {vt.get('max_opposite', 1)})"})
+                ok = ok and v_ok
             for cond in setup.get("all", []):
                 tf = cond["tf"]
                 opt = bool(cond.get("optional"))  # optional: shown, never blocks (user, 2026-12-08: MACD, volume)
@@ -443,6 +465,13 @@ class Engine:
             bar = candles[etf][idx]
             res = []
             t_end = bar["t"] + TF_SECONDS[etf]
+            vt = setup.get("votes")
+            if vt and "15m" in series:  # indicator setup: the vote count is its first condition
+                sc = strength.score(series, idx, self.cfg)
+                me, other = (sc["core_CE"], sc["core_PE"]) if setup["side"] == "CE" else (sc["core_PE"], sc["core_CE"])
+                res.append({"tf": "5m", "a": f"indicators for {setup['side']}", "op": "gte", "b": vt.get("need", 9),
+                            "a_val": me, "b_val": vt.get("need", 9),
+                            "pass": me >= vt.get("need", 9) and other <= vt.get("max_opposite", 1)})
             for cond in setup.get("all", []):
                 tf = cond["tf"]
                 i = None if tf not in candles else idx if tf == etf else one._index_at(candles[tf], tf, t_end)

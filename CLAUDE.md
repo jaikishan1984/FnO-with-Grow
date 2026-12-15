@@ -321,3 +321,12 @@ no_entry_before 09:25 (inst.HOURS first_entry 09:25). Day range KEPT 9:15–9:35
 9:15–9:30, but on 135 days it cost ≈ ₹26k (28 early trades −₹14.7k); S05 from 9:30 vs 9:20 = identical results.
 Scalp from 9:25 test: 91 trades, 41% targets, +₹15,553/lot (the 9:25 entries alone: 18 trades, −₹1,088). Engine = study
 on 117 candles. Handover PDF updated (scalp section 3b, times). Old file data/research/rules.before-2026-12-15-scalp-noema.yaml.
+INDICATOR SETUP (user, 2026-12-15: "if 80% of indicators, price action and the morning sentiment agree, take the trade, ATM"):
+setups indicators_ce/pe, COUNTED, `votes: {need: 9, max_opposite: 1}` (core strength meter, MACD + volume excluded) + candle
+body ≥ 10, close top/bottom 30%, close beyond the previous candle + operand `day_eff` ((close − 9:15 open) / day range so far)
+≥ 0.35 / ≤ −0.35; ATM (delta 0.5), SL 25 / T 25 fixed, 9:30–14:45; priority after scalp and S05. Test 135 days alone: 163
+trades, 60%, +₹66,856/lot, dd −₹7,815, both halves positive; 8 of 10 or the meter without price action/trend lost money in
+Jun–Sep. All three together (one at a time): 476 trades ≈ ₹1,03,500. Engine = study on 359 candles. Premium-holding idea
+(premium holds near the buy price 3–5 min, target = its last high) can't be back-tested (no expired option history); to test
+on data/pulse after ~20 days. PDF docs/Nifty_Desk_How_It_Decides.pdf (make_decides_pdf.py). Old file
+data/research/rules.before-2026-12-15-indicators.yaml.

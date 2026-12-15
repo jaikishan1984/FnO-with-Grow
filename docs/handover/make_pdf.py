@@ -197,7 +197,8 @@ def footer(c, d):
     c.restoreState()
 
 
-doc = SimpleDocTemplate(str(OUT), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=13 * mm, bottomMargin=14 * mm,
-                        title="NIFTY Options Desk: handover", author="NIFTY Options Desk")
-doc.build(S, onFirstPage=footer, onLaterPages=footer)
-print(OUT)
+if __name__ == "__main__":  # make_decides_pdf.py imports the fonts/helpers from here without rebuilding this PDF
+    doc = SimpleDocTemplate(str(OUT), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=13 * mm, bottomMargin=14 * mm,
+                            title="NIFTY Options Desk: handover", author="NIFTY Options Desk")
+    doc.build(S, onFirstPage=footer, onLaterPages=footer)
+    print(OUT)

@@ -294,6 +294,48 @@ setups:
       - {tf: 5m, op: gte, a: run_down,   b: 1}       # continuous move: the previous candle ALSO broke its previous low
                                                      #   with no higher high (the 9:15 candle counts as the start)
 
+  # ── INDICATOR + PRICE ACTION + MORNING TREND (user, 2026-12-15) · COUNTED ─────────────────────────────────────────────
+  # User: "if 80% of the indicators, the price action and the morning sentiment all agree, take the trade, ATM".
+  # 9 of the 10 core strength-meter indicators agree (MACD + volume stay display only), at most 1 against; the candle is
+  # strong that way (body ≥ 10, closes in the top/bottom 30%, breaks the previous candle) and NIFTY has kept ≥ 35% of
+  # today's range that way since 9:15 (`day_eff`). ATM, stop 25 / target 25, entries 9:30–14:45, one trade at a time
+  # (after the scalp and S05 on the same candle). Test (135 Groww days, alone): 163 trades, 60% targets, +₹66,856/lot,
+  # drawdown −₹7,815, Jun–Sep +₹5,687, Oct–Dec +₹61,169. With S05 + scalp: 476 trades +₹103,536 vs +₹57,668 without it.
+  # 8 of 10 lost money in Jun–Sep; the meter alone (no price action / trend) lost money in Jun–Sep too.
+  - id: indicators_ce
+    label: Indicators + price action CALL
+    side: CE
+    not_before: "09:30"
+    until: "14:45"
+    votes: {need: 9, max_opposite: 1}
+    chain: {strike_pick: delta, delta_target: 0.5, delta_min: 0.35, delta_max: 0.65}   # ATM
+    exits:
+      sl: {unit: points, value: 25}
+      target: {unit: points, normal: 25, trend: fixed}
+      trailing: {enabled: false, points: 10}
+    all:
+      - {tf: 5m, op: gte, a: body,      b: 10}           # green candle, body ≥ 10 pts
+      - {tf: 5m, op: gte, a: close_pos, b: 0.7}          # closes in the top 30%
+      - {tf: 5m, op: gt,  a: close,     b: prev_high}    # breaks the previous candle's high
+      - {tf: 5m, op: gte, a: day_eff,   b: 0.35}         # morning sentiment: NIFTY kept ≥ 35% of today's range going up
+
+  - id: indicators_pe
+    label: Indicators + price action PUT
+    side: PE
+    not_before: "09:30"
+    until: "14:45"
+    votes: {need: 9, max_opposite: 1}
+    chain: {strike_pick: delta, delta_target: 0.5, delta_min: 0.35, delta_max: 0.65}
+    exits:
+      sl: {unit: points, value: 25}
+      target: {unit: points, normal: 25, trend: fixed}
+      trailing: {enabled: false, points: 10}
+    all:
+      - {tf: 5m, op: lte, a: body,      b: -10}
+      - {tf: 5m, op: lte, a: close_pos, b: 0.3}
+      - {tf: 5m, op: lt,  a: close,     b: prev_low}
+      - {tf: 5m, op: lte, a: day_eff,   b: -0.35}
+
 # STRENGTH METER (added 2026-12-08 at the user's request): 12 market indicators each vote CALL, PUT or neither
 # on every closed 5-min candle; shown live on the dashboard. It is ALSO a second way to enter: when at least
 # `enter_at` indicators agree for one side and at most `max_opposite` for the other, a strength setup fires
