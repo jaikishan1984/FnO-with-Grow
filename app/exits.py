@@ -96,6 +96,8 @@ def plan(entry: float, side: str, ex: dict, bars_5m: list[dict], option_bars: li
         if tr["trend"] and isinstance(tc.get("trend"), (int, float)):
             out.update(target_pts=_amount(entry, unit, tc["trend"]), target_kind="trend",
                        target_why=f"trend day: fixed {tc['trend']}{'%' if unit == 'pct' else ' pts'} ({tr['why']})")
+        elif tc.get("trend") == "fixed":  # always the fixed target (opening scalp, user 2026-12-15)
+            out["target_why"] = f"{tc.get('normal', 25)}{'%' if unit == 'pct' else ' pts'} fixed (scalp: same target every day)"
         return out
     lo = entry + _amount(entry, unit, tc.get("trend_min", tc.get("normal", 25)))
     hi = entry + _amount(entry, unit, tc.get("trend_max", 60))
@@ -127,7 +129,7 @@ def lots_for(premium: float, lot_size: int, sizing: dict, guard: dict, account_f
             acc = json.loads(account_file.read_text())
             same_day = datetime.fromtimestamp(acc.get("t", 0), IST).date() == datetime.now(IST).date()
             if acc.get("balance") is not None and same_day:
-                cap, src = float(acc["balance"]), "today's Groww balance"
+                cap, src = float(acc["balance"]), f"today's {'Dhan' if acc.get('broker') == 'dhan' else 'Groww'} balance"
         except (ValueError, OSError):
             pass
     per_lot = premium * lot_size

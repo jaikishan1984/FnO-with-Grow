@@ -42,10 +42,28 @@ async function loadCandles(tf) {
       color: p.observed ? "#bf5af2" : p.side === "CE" ? "#26a69a" : "#ef5350", shape: p.side === "CE" ? "arrowUp" : "arrowDown",
       text: (p.side === "CE" ? "CALL" : "PUT") + (p.observed ? " (watched)" : "") })).sort((a, b) => a.time - b.time));
   }
-  $("src15").textContent = d.feed === "dryrun" ? "practice data" : "Groww live";
+  $("src15").textContent = d.feed === "dryrun" ? "practice data" : `${BRK()} live`;
 }
 
 // ── the big "what to do now" box ──
+function renderScalp() {
+  // Opening scalp card (user, 2026-12-15): WATCH ONLY: shown + paper-tracked, never counted, no live order, no pop-up
+  const b = S.scalp; $("scalpbox").style.display = b ? "" : "none"; if (!b) return;
+  const side = (s) => s === "CE" ? "🟢 CALL" : "🔴 PUT";
+  const trades = (b.trades || []).map((x) => {
+    const res = x.status === "open" ? `open · now ₹${(+x.ltp || 0).toFixed(2)}`
+      : `${esc(x.reason || "closed")} at ₹${(+x.sell || 0).toFixed(2)} (${esc(x.sell_time || "")}) · ${(x.pts >= 0 ? "+" : "") + (+x.pts || 0).toFixed(1)} option pts · ₹${Math.round(x.inr || 0).toLocaleString("en-IN")}`;
+    return `<div class="tr"><b>${side(x.side)} · ${esc(x.contract)}</b> · bought ${esc(x.buy_time)} at ₹${(+x.buy || 0).toFixed(2)}`
+      + (x.sl ? ` · stop ₹${(+x.sl).toFixed(2)} · target ₹${(+x.target).toFixed(2)}` : "") + `<br>${res}`
+      + (x.src === "replay" ? `<br><span class="faint">From today's replay: the desk wasn't running these rules yet at that candle.</span>` : "") + `</div>`;
+  }).join("");
+  const none = b.phase === "before" ? `Checks start with the 9:25 candle (entry at 9:30).` : b.phase === "open" ? `No opening scalp yet today.` : `No opening scalp today.`;
+  const chk = b.phase === "open" ? (b.now || []).map((n) => `<div class="chk">${side(n.side)}: <b>${n.passed}/${n.total}</b> checks met</div>`
+      + (n.missing.length && n.passed >= n.total - 2 ? `<div class="miss">missing: ${n.missing.map(esc).join(" · ")}</div>` : "")).join("") : "";
+  setHTML("scalpbox", `<h2>⚡ Opening scalp${b.watch_only ? " · watch only" : ""}</h2><div class="sub">9:15 + 9:20 candles watched · entries ${esc(b.window)} · 9:15 candle sets the side, a strong candle breaks the previous one · ATM · stop ${b.sl} / target ${b.target} option pts (1:2) · ${b.per_day ? `up to ${b.per_day} a day` : "no daily limit"}, one trade open at a time (shared with S05) · ${b.watch_only ? "not counted, no live order" : "counted like every trade: paper, live order when Live is ON, pop-up"}</div>`
+    + (trades || `<div class="chk faint">${none}</div>`) + chk);
+}
+
 function renderAction() {
   $("gapnote").style.display = S.gap_note ? "" : "none";
   if (S.gap_note) setHTML("gapnote", "😴 " + esc(S.gap_note));
@@ -143,7 +161,7 @@ function renderGlitches() {
   const G = S.glitches || [];
   const open = G.filter((g) => g.open).length;
   $("glitchHdr").textContent = G.length ? `${G.length} glitch${G.length === 1 ? "" : "es"} today${open ? ` · ${open} ongoing` : ""}` : "";
-  if (!G.length) { setHTML("glitches", `<div class="healthy">● All Groww data calls worked today.</div>`); return; }
+  if (!G.length) { setHTML("glitches", `<div class="healthy">● All ${BRK()} data calls worked today.</div>`); return; }
   setHTML("glitches", G.map((g) => `<div class="gl"><span class="t">${g.start}${g.end ? " → " + g.end.slice(0, 5) : ""}</span>
     <span><b>${esc(g.what)}</b> ${g.kind === "slow" ? "was slow" : "failed"} ${g.count}× <span class="faint">· ${esc(g.error)}</span></span>
     <span class="${g.open ? "open" : "faint"}">${g.open ? "ongoing" : "recovered after " + g.minutes + " min"}</span></div>`).reverse().join("") +
@@ -210,9 +228,11 @@ async function refresh() {
   $("clock").textContent = new Date((S.now + IST) * 1000).toISOString().slice(11, 16) + " IST";
   if (S.day) { $("date").textContent = S.day.label; $("expiry").style.display = S.day.expiry_day ? "" : "none"; }
   if (S.dry_run) { $("feed").textContent = "PRACTICE (scripted data)" + (S.auto ? " · AUTO" : ""); $("feed").className = "pill practice"; }
-  else if (S.auth.authorized && !S.status) { $("feed").textContent = "Groww connected ✓"; $("feed").className = "pill ok"; }
-  else { $("feed").textContent = "Groww not connected"; $("feed").className = "pill bad"; }
+  else if (S.auth.authorized && !S.status) { $("feed").textContent = `${BRK()} connected ✓`; $("feed").className = "pill ok"; }
+  else { $("feed").textContent = `${BRK()} not connected`; $("feed").className = "pill bad"; }
   $("authBtn").style.display = S.auth.authorized ? "none" : "";
+  $("authBtn").textContent = `Connect ${BRK()}`;
+  renderBroker();
   const killed = !!(S.guardrails && S.guardrails.kill_switch && !S.dry_run);
   // user, 2026-12-11: Trading button first; Paper / Live only while trading is started, one at a time
   $("killBtn").textContent = killed ? "▶ Start trading" : "■ Stop trading";
@@ -224,7 +244,7 @@ async function refresh() {
   $("offnote").hidden = !off;
   if (off) $("offnote").innerHTML = `<span class="mood">${ses.weekend ? "🏖️" : "🌙"}</span><span><b>Off hours</b> · market opens ${ses.opens_label}`
     + ` · trading buttons appear ${ses.unlock_label}${ses.weekend ? " · have a great weekend 👍" : " · see you then 👍"}</span>`;
-  renderPractice(); renderAction(); renderStrength(); renderScore(); renderDay(); renderGlitches(); renderDetails();
+  renderPractice(); renderAction(); renderScalp(); renderStrength(); renderScore(); renderDay(); renderGlitches(); renderDetails();
   if (window.tradePop) window.tradePop(S);   // trade pop-up: place by hand if the automatic order fails (2026-12-13)
   return true;
 }
@@ -242,10 +262,30 @@ async function startPractice(scenario) {
   tickAll();
 }
 async function stopPractice() { await post("/api/dryrun/stop"); tickAll(); }
-$("authBtn").onclick = () => { location.href = "/auth/login"; };
+$("authBtn").onclick = () => { location.href = S && S.auth && S.auth.broker === "dhan" ? "/live" : "/auth/login"; };
+// user, 2026-12-14: broker drop-down (Groww / Dhan). Data and live orders come from the chosen broker; locked while Live is ON.
+function BRK() { return (S && S.broker && S.broker.label) || "Groww"; }
+function renderBroker() {
+  const sel = $("brokerSel"), b = S.broker || {};
+  if (!sel || document.activeElement === sel) return;
+  if (b.key) sel.value = b.key;
+  const lock = !!(S.live && S.live.on);
+  sel.disabled = lock;
+  sel.title = lock ? `Live is ON with ${BRK()}: switch Live OFF to change the broker` : "Broker this desk connects to: market data, and real orders when Live is ON";
+}
+$("brokerSel").onchange = async (ev) => {
+  const want = ev.target.value, name = ev.target.selectedOptions[0].textContent;
+  if (!confirm(`Connect this desk to ${name}? Market data will come from ${name}, and with Live ON real orders go to ${name}. `
+    + `Its login, IP and balance are checked on the Live page.`)) { renderBroker(); return; }
+  const r = await post("/api/broker", { broker: want });
+  if (!r.ok) { alert("Broker not changed: " + ((await r.json()).detail || r.status)); tickAll(); return; }
+  await tickAll();
+  if (S && S.auth && !S.auth.authorized && want === "dhan" && confirm("Dhan isn't connected yet. Open the Live page to save your Dhan login?"))
+    location.href = "/live";
+};
 $("paperBtn").onclick = async () => {
   if (!(S && S.live && S.live.on)) return;   // already paper
-  if (!confirm("Switch to PAPER trading? New trades will be paper only (no Groww orders). An open live trade is still managed.")) return;
+  if (!confirm(`Switch to PAPER trading? New trades will be paper only (no ${BRK()} orders). An open live trade is still managed.`)) return;
   await post("/api/mode", { mode: "paper" }); tickAll();
 };
 $("killBtn").onclick = async () => {
@@ -351,11 +391,11 @@ function renderLive() {
   const pb = $("paperBtn");
   pb.textContent = L.on ? "📝 Paper trading" : "📝 Paper trading ON";
   pb.className = L.on ? "" : "on paper";
-  chip.title = L.on ? "Real orders on your Groww account" : "Switch to Live: opens the checklist (all checks must pass)";
+  chip.title = L.on ? `Real orders on your ${BRK()} account` : "Switch to Live: opens the checklist (all checks must pass)";
   const now = Date.now() / 1000;
   const msgs = [];
-  (L.needs_action || []).forEach((t) => msgs.push(`⚠ CLOSE ${esc(t.symbol)} YOURSELF in the Groww app: the desk's sell was rejected.`));
-  if (L.on && ipBad) msgs.push(`⚠ Your internet IP changed: ${esc(L.ip_registered)} → ${esc(L.ip_now)}. Groww will reject orders, so new live trades are PAUSED. Register the new IP on Groww, then confirm it on the <a href="/live">Live page</a>.`);
+  (L.needs_action || []).forEach((t) => msgs.push(`⚠ CLOSE ${esc(t.symbol)} YOURSELF in the ${BRK()} app: the desk's sell was rejected.`));
+  if (L.on && ipBad) msgs.push(`⚠ Your internet IP changed: ${esc(L.ip_registered)} → ${esc(L.ip_now)}. ${BRK()} will reject orders, so new live trades are PAUSED. Register the new IP on ${BRK()}, then confirm it on the <a href="/live">Live page</a>.`);
   (L.alerts || []).filter((a) => a.level === "error" && now - a.t < 1800).slice(-2).forEach((a) => msgs.push(esc(a.msg)));
   ban.hidden = !msgs.length;
   ban.innerHTML = msgs.map((m) => `<div>${m}</div>`).join("");

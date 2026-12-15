@@ -40,6 +40,19 @@ Data comes only from **Groww's official MCP server** (you log in with your own G
 - On the desk click the orange **⚡ Set up LIVE trading** button (top, next to Connect Groww), paste your TOTP token,
   TOTP secret and the IP you registered on Groww, click **Test connection**, then **Switch LIVE ON** when you're ready.
 
+**6. Or use Dhan instead of Groww (optional)**
+- At the top of the desk pick **Broker → Dhan** (or on the ⚡ Live page). Market data and, with Live ON, real orders then
+  come from Dhan. Switch back to Groww the same way. The broker can't be changed while Live is ON or a live trade is open.
+- Needs Dhan's **Data API plan (₹499/month)** for prices, candles and the option chain; Dhan's Trading APIs are free.
+- On the ⚡ Live page: paste your **Dhan Client ID** and an **access token** (web.dhan.co → Profile → Trading & Data APIs →
+  Generate Access Token; valid 24 h, the desk renews it while it's valid). Optional: your Dhan **PIN + TOTP secret**
+  (Dhan Web → Setup TOTP) so the desk makes a new token by itself every day. All stay in `.secrets/dhan.json` on your PC.
+- Then **Test connection**, register your **static IP** on Dhan (web.dhan.co → Static IP; locked for 7 days once set) and
+  tick it on the Live page. Exchanges require a registered static IP per client for API orders (for Groww too), and NSE's
+  circular of 20 Nov 2026 limits static-IP API access to self-coding retail clients: check with Dhan that your account qualifies.
+- Live on Dhan: one **Super Order** per trade (market BUY + target + stop held by Dhan, INTRADAY). Details: `docs/DHAN.md`.
+  Never tried against the real Dhan API yet: watch your first live day closely.
+
 **Every day after that**
 - Open the `FnO-with-Grow` folder (it's in `C:\Users\<your name>\`) and **double-click `run.bat`**.
 - Keep the black window open while you use the desk. Close it to stop the desk.
@@ -206,6 +219,7 @@ copy-paste Groww login each day.
 | Problem | Fix |
 |---|---|
 | http://localhost:8000 doesn't load | The desk isn't running. Run `./run.sh` again and keep that Terminal open. |
+| "Dhan not connected" | Dhan's access token expired (24 h): paste a new one on the ⚡ Live page, or save PIN + TOTP there. Data calls also need Dhan's Data API plan. |
 | "Groww not connected" / 401 errors | Login expired (6 AM daily). Click **Connect Groww** again. |
 | Groww login page hangs | Delete `.secrets/groww_client.json`, restart the desk, click **Connect Groww**. |
 | "address already in use" | Another copy is running. Close it, or run `lsof -i :8000` and stop that process. |
@@ -222,6 +236,9 @@ copy-paste Groww login each day.
 | `app/main.py` | Web server and the background loop (checks every few seconds) |
 | `app/groww_oauth.py`, `app/mcp_client.py` | Groww login (OAuth) and Groww MCP client |
 | `app/groww_data.py` | Groww data (candles, option chain, greeks, prices) plus a practice mock |
+| `app/broker.py`, `app/dhan.py` | Broker drop-down (Groww / Dhan); Dhan data + Super Order trading (`docs/DHAN.md`) |
+| `app/live.py` | Live orders (mirrors counted paper trades on Groww or Dhan) |
+| `tests/fake_dhan.py`, `tests/test_dhan.py` | Fake Dhan server and the Dhan tests (`.venv/bin/python -m tests.test_dhan`) |
 | `app/rules.py`, `app/indicators.py`, `app/strength.py` | Rules engine (incl. choppy day, price action), indicators, strength meter |
 | `app/context.py` | STRONG / NORMAL / WEAK trade label |
 | `app/pulse.py` | Premium pulse (ITM CALL/PUT premiums, every 2 s; samples saved in `data/pulse/`) |

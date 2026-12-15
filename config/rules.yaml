@@ -14,7 +14,8 @@ underlying: NIFTY
 entry_timeframe: 5m          # R13: trade is placed on the 5-min; 15-min gives context
 
 session:                     # user, 2026-12-08: 9:15–9:30 WATCH only (indicators collect data from 9:15, no signals);
-  no_entry_before: "09:20"   # user, 2026-12-13: 9:15–9:20 observe only; entries from the 9:20 candle close (9:20, 9:25 …). Was 09:35
+  no_entry_before: "09:25"   # user, 2026-12-15: earliest entry = the opening scalp at the 9:20 candle close (9:25);
+                             #   S05 setups carry not_before "09:30" (user). Was 09:20 (2026-12-13), 09:35 before that
   no_entry_after: "14:45"    # user, 2026-12-13: LAST ENTRY 14:45 (hard; was 14:30). Every setup that passes the rules is a COUNTED trade
   observe_until: "15:20"     # user, 2026-12-10: entries after the last entry (14:46–15:20) are WATCHED trades for history, not counted
   observe_square_off: "15:29" # ...and every watched trade is closed by 15:29 (counted trades close at 15:15)
@@ -67,6 +68,7 @@ setups:
   # P3 CALM PULLBACK: trend with you, a dip to EMA 9, a calm candle that resumes the trend
   - id: calm_pullback_ce
     side: CE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
@@ -77,6 +79,7 @@ setups:
   # P3 mirrored
   - id: calm_pullback_pe
     side: PE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
@@ -87,6 +90,7 @@ setups:
   # SRR SUPPORT BOUNCE: NIFTY back at support and a good green candle holds it
   - id: sr_bounce_ce
     side: CE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
@@ -98,6 +102,7 @@ setups:
   # SRR RESISTANCE REJECT: NIFTY at resistance and a good red candle rejects it
   - id: sr_reject_pe
     side: PE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
@@ -109,6 +114,7 @@ setups:
   # SRB RESISTANCE BREAKOUT: resistance breaks with a good green candle
   - id: sr_breakout_ce
     side: CE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
@@ -120,6 +126,7 @@ setups:
   # SRB SUPPORT BREAKDOWN: support breaks with a good red candle
   - id: sr_breakdown_pe
     side: PE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
@@ -131,6 +138,7 @@ setups:
   # A TREND PULLBACK: clean trend, dip to EMA 9, next candle resumes it
   - id: trend_pullback_ce
     side: CE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
@@ -150,6 +158,7 @@ setups:
   # A mirrored
   - id: trend_pullback_pe
     side: PE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
@@ -169,6 +178,7 @@ setups:
   # B OPENING-RANGE BREAKOUT: trend confirmed, price beyond the opening range, not stretched
   - id: orb_breakout_ce
     side: CE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
@@ -186,6 +196,7 @@ setups:
   # B mirrored
   - id: orb_breakout_pe
     side: PE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
@@ -203,6 +214,7 @@ setups:
   # SC SHEET CONFLUENCE (R3, R14–R17): opening candles, Supertrend 5m+15m, EMAs, RSI
   - id: call_confluence
     side: CE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_up, b: 100}                  # RM: NIFTY can still run ≥ 100 pts today
@@ -217,6 +229,7 @@ setups:
   # SC mirrored
   - id: put_confluence
     side: PE
+    not_before: "09:30"            # user, 2026-12-15: S05 entries from the 9:30 candle close
     until: "14:45"
     all:
       - {tf: 5m, op: gte, a: room_down, b: 100}                # RM: NIFTY can still run ≥ 100 pts today
@@ -227,6 +240,59 @@ setups:
       - {tf: 5m,  op: lt, a: ema_9,  b: ema_15}
       - {tf: 5m,  op: lt, a: rsi_14, b: 50}
       - {tf: 5m,  op: falling, a: rsi_14}
+
+  # ── OPENING SCALP (user, 2026-12-15) · COUNTED from 16 Dec: paper trades, live orders when Live is ON, pop-ups ──────
+  # User (later): watch the first two candles (9:15, 9:20); scalp entries from the 3rd candle (closes 9:30) to 10:20,
+  # no daily limit, one trade open at a time (shared with S05; same candle → app/rules.py prioritise), 1:2 = SL 15 / T 30,
+  # ATM. Test 9:30–10:20 (135 days): 127 trades, 41% targets, +₹22,142/lot, drawdown −₹6,410, both halves positive;
+  # one strike OTM (+₹15,598, Jun–Sep −₹1,481) and trading both sides were worse, so ATM + the 9:15 colour + EMA 9 stay.
+  # User (later, 2026-12-15): EMA lags, judge the trend by the candles: EMA 9 REMOVED, instead the candle before also broke
+  # its previous low (PUT) / high (CALL) with no higher high / lower low = a continuous move, not a reversal.
+  # Test: 76 trades, 42% targets, +₹16,462/lot, drawdown −₹6,227, Jun–Sep +₹3,229, Oct–Dec +₹13,234 (EMA version
+  # +₹22,142; plain "no EMA" +₹19,521 but Jun–Sep only +₹256).
+  # Idea (user): the 9:15 candle sets the direction; a later candle the same colour breaks the previous candle with a
+  # strong body → quick ATM scalp. No room rule. 135 Groww days (Jun–Dec), first signal a day, ATM, SL 15 / T 25:
+  # 101 trades, 45% targets, +₹12,398 after charges, drawdown −₹4,661; profit in both Jun–Sep and Oct–Dec, but small
+  # (the plain "break the FIRST candle" version lost money). Switch to counted only after it proves itself live.
+  # User, 2026-12-15 (later): 1:2, stop 15 / target 30, up to 2 a day, until 10:25 → 125 trades, 39% targets
+  #   (break-even ≈ 33% + charges), +₹15,441 after charges, drawdown −₹5,552, profit in Jun–Sep and Oct–Dec.
+  - id: opening_scalp_ce
+    label: Opening scalp CALL
+    side: CE
+    scalp: true                    # stops at its own `until`; shown in the ⚡ Opening scalp card
+    not_before: "09:25"            # user, 2026-12-15 (final): scalp entries from the 9:20 candle close (9:25)
+    until: "10:20"                 # user, 2026-12-15: last scalp entry 10:20
+    chain: {strike_pick: delta, delta_target: 0.5, delta_min: 0.35, delta_max: 0.65}   # ATM (delta nearest 0.5)
+    exits:
+      sl: {unit: points, value: 15}
+      target: {unit: points, normal: 30, trend: fixed}   # 1:2 (user): stop 15, target 30
+      trailing: {enabled: false, points: 10}
+    all:
+      - {tf: 5m, op: gt,  a: first_body, b: 0}       # 9:15 candle green
+      - {tf: 5m, op: gte, a: body,       b: 15}      # strong green candle
+      - {tf: 5m, op: gte, a: close_pos,  b: 0.7}     # closes in the top 30% of its range
+      - {tf: 5m, op: gt,  a: close,      b: prev_high}   # breaks the previous candle's high
+      - {tf: 5m, op: gte, a: run_up,     b: 1}       # continuous move: the previous candle ALSO broke its previous high
+                                                     #   with no lower low (the 9:15 candle counts as the start; no EMA: it lags)
+
+  - id: opening_scalp_pe
+    label: Opening scalp PUT
+    side: PE
+    scalp: true                    # stops at its own `until`; shown in the ⚡ Opening scalp card
+    not_before: "09:25"
+    until: "10:20"                 # user, 2026-12-15: last scalp entry 10:20
+    chain: {strike_pick: delta, delta_target: 0.5, delta_min: 0.35, delta_max: 0.65}
+    exits:
+      sl: {unit: points, value: 15}
+      target: {unit: points, normal: 30, trend: fixed}   # 1:2 (user): stop 15, target 30
+      trailing: {enabled: false, points: 10}
+    all:
+      - {tf: 5m, op: lt,  a: first_body, b: 0}       # 9:15 candle red
+      - {tf: 5m, op: lte, a: body,       b: -15}     # strong red candle
+      - {tf: 5m, op: lte, a: close_pos,  b: 0.3}     # closes in the bottom 30% of its range
+      - {tf: 5m, op: lt,  a: close,      b: prev_low}    # breaks the previous candle's low
+      - {tf: 5m, op: gte, a: run_down,   b: 1}       # continuous move: the previous candle ALSO broke its previous low
+                                                     #   with no higher high (the 9:15 candle counts as the start)
 
 # STRENGTH METER (added 2026-12-08 at the user's request): 12 market indicators each vote CALL, PUT or neither
 # on every closed 5-min candle; shown live on the dashboard. It is ALSO a second way to enter: when at least

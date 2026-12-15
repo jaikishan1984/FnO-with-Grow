@@ -13,7 +13,7 @@
     const cn = C && C.capital_now;
     g("sEx").textContent = radio("mode") !== "capital" || !cn ? "" :
       `Decided at each trade: ${cn.why.replace(/^capital /, "capital ")} at today's ATM premium ₹${C.sample_premium}` +
-      (cn.lots === 0 ? " (trade skipped)" : "") + ". Capital = today's Groww balance (Live page check), else your guardrails capital.";
+      (cn.lots === 0 ? " (trade skipped)" : "") + `. Capital = today's ${(C && C.broker_label) || "Groww"} balance (Live page check), else your guardrails capital.`;
   }
 
   function renderToday(t) {
@@ -36,7 +36,7 @@
     g("trOn").checked = !!c.trailing.enabled; g("trPts").value = c.trailing.points;
     g("setShared").textContent = "Saved into config/rules.yaml. Used from the next trade, no restart.";
     g("setLive").hidden = !c.live_on;
-    g("setLive").textContent = "⚡ Live is ON: real Groww orders will use this lot size, stop and target.";
+    g("setLive").textContent = `⚡ Live is ON: real ${c.broker_label || "Groww"} orders will use this lot size, stop and target.`;
     renderToday(c.today); sync();
   }
 
@@ -64,7 +64,7 @@
       sl: { value: g("slVal").value },
       trailing: { enabled: g("trOn").checked, points: g("trPts").value },
     };
-    if (C && C.live_on && !confirm("Live is ON. Real Groww orders will use these settings from the next trade. Save?")) return;
+    if (C && C.live_on && !confirm(`Live is ON. Real ${(C && C.broker_label) || "Groww"} orders will use these settings from the next trade. Save?`)) return;
     g("setMsg").textContent = "Saving…"; g("setMsg").className = "mute";
     const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));

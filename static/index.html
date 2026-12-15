@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nifty Options Desk</title>
-<script src="/static/inst.js?v=20261211k"></script>
+<script src="/static/inst.js?v=20261214d"></script>
 <script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   /* Apple-style dark: system font, system colours, soft rounded surfaces */
@@ -54,6 +54,10 @@
   .watchbox { border-radius:20px; padding:18px 22px; background:var(--panel); border:1.5px dashed rgba(10,132,255,.45); }
   .watchbox h2 { margin:0 0 8px; font-size:19px; color:#64aaff; }
   .watchbox .line { font-size:15px; margin:4px 0; }
+  .scalpbox { border-radius:20px; padding:16px 20px; margin-top:12px; background:var(--panel); border:1.5px dashed rgba(191,90,242,.55); }
+  .scalpbox h2 { margin:0 0 4px; font-size:18px; color:#d38cff; } .scalpbox .sub { font-size:13px; color:var(--mute); margin-bottom:10px; }
+  .scalpbox .tr { font-size:15px; margin:6px 0; padding:8px 12px; border-radius:12px; background:rgba(191,90,242,.10); }
+  .scalpbox .chk { font-size:14px; margin:4px 0; } .scalpbox .miss { font-size:12px; color:var(--mute); margin-left:18px; }
   button { background:var(--panel2); color:var(--text); border:1px solid transparent; border-radius:999px; padding:8px 16px; cursor:pointer; font:inherit; font-size:14px; }
   button:hover { border-color:var(--accent); }
   button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
@@ -254,6 +258,9 @@
   .jcount{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
   .jcount em{font-style:normal;font-size:13px;background:var(--panel2);border-radius:999px;padding:3px 10px}
   /* settings pop-up (2026-12-13) */
+  .brk { font-size:13px; font-weight:600; color:var(--mute, #98989f); display:inline-flex; align-items:center; gap:6px; }
+  .brk select { font-size:13px; font-weight:600; padding:5px 10px; border-radius:999px; border:0; background:var(--panel2); color:var(--text); cursor:pointer; }
+  .brk select:disabled { opacity:.5; cursor:not-allowed; }
   .gear { font-size:13px; font-weight:600; padding:6px 14px; border-radius:999px; border:0; background:var(--panel2); color:var(--text); cursor:pointer; }
   #setDlg { background:var(--panel); color:var(--text); border:none; border-radius:18px; padding:0; width:min(560px, 94vw); max-height:90vh; }
   #setDlg::backdrop { background:rgba(0,0,0,.6); }
@@ -298,6 +305,9 @@
       <span class="offnote" id="offnote" hidden></span>
     </div>
     <span class="who" id="who"></span>
+    <!-- user, 2026-12-14: which broker this desk connects to (data + live orders); locked while Live is ON -->
+    <label class="brk" title="Broker this desk connects to: market data, and real orders when Live is ON">Broker
+      <select id="brokerSel"><option value="groww">Groww</option><option value="dhan">Dhan</option></select></label>
     <button id="setBtn" class="gear" title="Lot size, target and stop loss">⚙ Settings</button>
   </header>
   <!-- user, 2026-12-13: settings pop-up (lot size, target, stop), saved into config/rules.yaml, no restart -->
@@ -351,6 +361,9 @@
   <div id="practicebar"></div>
   <div id="gapnote" class="gapnote" style="display:none"></div>
   <!-- page order (user, 2026-12-09): 1 day so far · 2 hour tiles · 3 premium pulse · 4 trades · charts -->
+  <!-- opening scalp, WATCH ONLY (user, 2026-12-15): near the top so it's seen; its checks 9:20–10:30 and today's watched trade -->
+  <div id="scalpbox" class="scalpbox" style="display:none"></div>
+
   <div class="sect">Today so far</div>
   <div id="dayv" class="dayv"><div class="faint">⏳ Waiting for today's candles (from 9:15)…</div></div>
 
@@ -407,8 +420,8 @@
     </div>
   </details>
 </div>
-<script src="/static/tradepop.js?v=20261214a"></script>
-<script src="/static/app.js?v=20261213p"></script>
-<script src="/static/settings.js?v=20261213c"></script>
+<script src="/static/tradepop.js?v=20261214d"></script>
+<script src="/static/app.js?v=20261215v"></script>
+<script src="/static/settings.js?v=20261214d"></script>
 </body>
 </html>

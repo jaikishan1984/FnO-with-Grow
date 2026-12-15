@@ -104,12 +104,13 @@
   }
 
   function html(x, S) {
+    const BN = (S && S.broker && S.broker.label) || "Groww";   // user, 2026-12-14: Groww or Dhan (broker drop-down)
     if (x.kind === "feed") {
-      return `<div class="card" data-k="${esc(x.k)}" style="--c:#ff9f0a"><div class="top"><div class="big">⚠ Groww data stopped</div>
+      return `<div class="card" data-k="${esc(x.k)}" style="--c:#ff9f0a"><div class="top"><div class="big">⚠ ${BN} data stopped</div>
         <div class="sub">The desk can't see the market right now, so it can't spot new trades.</div></div>
         <div class="rows"><div class="r"><span class="k">Why</span><span class="v">${esc(x.f.why)}</span></div>
-        <div class="r"><span class="k">What to do</span><span class="v">Watch NIFTY in the Groww app yourself; if the login expired,
-        click Authorize with Groww on this page.</span></div></div>
+        <div class="r"><span class="k">What to do</span><span class="v">Watch NIFTY in the ${BN} app yourself; if the login expired,
+        ${BN === "Groww" ? "click Authorize with Groww on this page" : "save a new Dhan access token on the Live page"}.</span></div></div>
         <div class="more">This warning closes by itself in 15 seconds.</div>
         <div class="btns"><button class="ok" data-ack="${esc(x.k)}">OK, I'm watching</button></div></div>`;
     }
@@ -121,19 +122,19 @@
         <div class="rows">
           <div class="r"><span class="k">Sell at</span><span class="v hl ${win ? "g" : "rd"}">${rs(a.exit_premium)}${pts((a.exit_premium || 0) - a.buy_at)}</span></div>
           <div class="r"><span class="k">Quantity</span><span class="v">${a.qty} (${a.lots} lot)</span></div></div>
-        <div class="st ${a.action === "placed" ? "placed" : "manual"}">${a.action === "placed" ? "✅ The desk closed it on Groww."
-          : "If you bought this by hand, SELL it now in the Groww app."}</div>
+        <div class="st ${a.action === "placed" ? "placed" : "manual"}">${a.action === "placed" ? `✅ The desk closed it on ${BN}.`
+          : `If you bought this by hand, SELL it now in the ${BN} app.`}</div>
         <div class="btns"><button class="ok" data-ack="${esc(x.k)}">Done</button></div></div>`;
     }
     const st = { placed: "✅ " + a.action_why, paper: "📝 " + a.action_why, pending: "⏳ " + a.action_why,
-                 manual: "⚠ " + a.action_why + " — PLACE IT MANUALLY IN GROWW NOW" }[a.action] || a.action_why;
+                 manual: "⚠ " + a.action_why + ` — PLACE IT MANUALLY IN ${BN.toUpperCase()} NOW` }[a.action] || a.action_why;
     return `<div class="card" data-k="${esc(x.k)}" style="--c:${c}"><div class="top">
         <div class="big">${call ? "🟢 CALL SIDE · BUY CE" : "🔴 PUT SIDE · BUY PE"}</div>
         <div class="sub">${esc(a.time)} IST · NIFTY ${a.spot != null ? Number(a.spot).toFixed(2) : ""} · setup ${esc(a.setup || "")}</div></div>
       <div class="rows">
         <div class="r"><span class="k">Strike</span><span class="v hl">${esc(a.contract)}</span></div>
         <div class="r"><span class="k">Expiry</span><span class="v">${esc(expLabel(a))}${a.symbol ? `<div class="why">${esc(a.symbol)}</div>` : ""}</span></div>
-        <div class="r"><span class="k">Buy at (premium)</span><span class="v hl">${rs(a.buy_at)}${a.fill ? `<div class="why">Groww fill ${rs(a.fill)}</div>` : ""}</span></div>
+        <div class="r"><span class="k">Buy at (premium)</span><span class="v hl">${rs(a.buy_at)}${a.fill ? `<div class="why">${BN} fill ${rs(a.fill)}</div>` : ""}</span></div>
         <div class="r"><span class="k">Stop loss</span><span class="v hl rd">${rs(a.sl)}${pts(-(a.sl_pts ?? (a.buy_at - a.sl)))}</span></div>
         <div class="r"><span class="k">Target</span><span class="v hl g">${rs(a.target)}${pts(a.target_pts ?? (a.target - a.buy_at))}
           ${a.target_why ? `<div class="why">${esc(a.target_why)}</div>` : ""}${a.trailing ? `<div class="why">trailing stop on</div>` : ""}</span></div>

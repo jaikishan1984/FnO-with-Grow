@@ -69,20 +69,21 @@ def box(flows, color, bg):
 S = []
 # ── PAGE 1 ─────────────────────────────────────────────────────────────────────────────────────────────────────
 S += [P("NIFTY Options Desk: how it trades", h1),
-      P("Handover guide · rule set <b>S05</b> · entries 9:20–14:45, close 15:15 · 13 Dec 2026 · open the desk at <b>http://localhost:8000</b>", small), Spacer(1, 5)]
+      P("Handover guide · rule set <b>S05</b> + <b>opening scalp</b> · entries 9:25–14:45, close 15:15 · brokers Groww / Dhan · 15 Dec 2026 · open the desk at <b>http://localhost:8000</b>", small), Spacer(1, 5)]
 
 S += [P("1. What the desk does, in one paragraph", h2),
       P("The desk watches NIFTY all day using <b>Groww data only</b>. Every 5 minutes, when a candle closes, it checks a "
         "fixed list of setups. If one matches, it <b>buys one option</b>: a <font color='#1f9d4c'><b>CALL (CE)</b></font> "
         "when it expects NIFTY to go <b>up</b>, a <font color='#d93025'><b>PUT (PE)</b></font> when it expects NIFTY to go "
-        "<b>down</b>. It never sells options first. It puts a stop loss and a target on the trade at once and closes it by "
-        "itself. <b>Only one trade is open at a time</b>; the next one is looked for after the open one is closed.")]
+        "<b>down</b>. It never sells options first. It sets a stop loss and a target at once and closes the trade by "
+        "itself. <b>Only one trade is open at a time.</b>")]
 
 S += [P("2. Timings (every trading day, Mon–Fri)", h2),
       table([["Time", "What happens"],
-             ["Before 9:15", "Open the desk and click <b>Authorize with Groww</b> (log in on groww.in); 30–40 min early is fine. Without this the desk is blind."],
-             ["9:15 – 9:20", "<b>Watching only</b>, no trades."],
-             ["9:20 – 14:45", "<b>Trades are taken</b> whenever a setup matches (no limit on how many, one at a time). The <b>day range</b> is marked from 9:15–9:35 (high = <b>resistance</b>, low = <b>support</b>), so setups that need it start from 9:35."],
+             ["Before 9:15", "Open the desk, click <b>Authorize with Groww</b> (30–40 min early is fine). Without it the desk is blind."],
+             ["9:15 – 9:25", "<b>Watching only</b>: the 9:15 candle sets the scalp side."],
+             ["9:25 – 10:20", "<b>Opening scalp</b> entries (section 3b)."],
+             ["9:30 – 14:45", "<b>S05 trades</b> whenever a setup matches (no limit on how many, <b>one trade open at a time</b> for scalp and S05 together). The <b>day range</b> is 9:15–9:35 (high = <b>resistance</b>, low = <b>support</b>), so setups that need it start from 9:35."],
              ["14:45", "<b>Last new entry.</b> After this the desk only watches; any “watched” trades are shown dimmed and not counted."],
              ["15:15", "<b>Every open trade is closed</b>, win or lose (hard rule)."]],
             [26 * mm, 154 * mm])]
@@ -100,25 +101,26 @@ S += [P("3. When it takes a trade: the 6 setups (S05)", h2),
              ["<b>Opening-range breakout</b>", "Same strong-uptrend checks, NIFTY closes above the 9:15–9:35 high, but is not already stretched too far."],
              ["<b>Confluence</b>", "The 9:15–9:30 opening was bullish, Supertrend 5-min and 15-min green, above EMA 20, EMA 9 &gt; 15, RSI above 50 and rising."]],
             [38 * mm, 142 * mm]),
-      P("MACD and volume are shown for information only; they never block a trade. Market mood boxes (hour tiles, "
-        "trendy/choppy) are also display only.", small)]
+      P("MACD, volume and the market-mood boxes are display only; they never block a trade.", small),
+      P("3b. Opening scalp (9:25–10:20, counted like every trade, no room rule)", h2),
+      P("The <b>9:15 candle's colour</b> sets the side (red = PUT, green = CALL). A later 5-min candle the same colour with a body of "
+        "<b>15+ pts</b>, closing in its bottom 30% (PUT) / top 30% (CALL), that <b>breaks the previous candle's low</b> (PUT) / high (CALL), "
+        "while the previous candle had also broken the one before it (one continuous move, no reversal; no EMA, it lags). "
+        "<b>ATM</b> strike, <b>stop 15 / target 30</b> option points (1:2), no daily limit. If a scalp and an S05 setup fire on the "
+        "same candle, the one with the day's trend (9:15 open → now) wins, then the scalp. Test (135 days): 91 trades, 41% hit "
+        "+30, ≈ ₹15,500/lot after charges. Purple <b>Opening scalp</b> box on the desk.", body)]
 
 S += [P("4. Which option, how many lots", h2)]
 S += B(["<b>Expiry:</b> the nearest weekly NIFTY expiry (Tuesday).",
-        "<b>Strike:</b> slightly in-the-money: the option whose delta is closest to 0.55 (allowed 0.35–0.70), "
-        "and the premium must be <b>₹250 or less</b>. Never far out-of-the-money.",
-        "<b>Lots:</b> <b>1 lot</b> per trade (NIFTY lot = <b>65 quantity</b>; check it if NSE changes the lot size). In Settings (top right) it "
-        "can be switched to “Capital”: as many lots as the Groww balance buys, but never more than <b>2 lots</b>."])
+        "<b>Strike:</b> S05 = slightly in-the-money (delta nearest 0.55, 0.35–0.70); scalp = ATM. Premium <b>₹250 or less</b>.",
+        "<b>Lots:</b> <b>1 lot</b> (65 qty). Settings → “Capital”: as many lots as the balance buys, max <b>2</b>."])
 
-S += [P("5. How it exits (all in OPTION premium points)", h2),
+S += [P("5. How S05 exits (OPTION premium points; scalp: stop 15 / target 30; all closed at 15:15; trailing OFF)", h2),
       table([["Exit", "Rule", "Example: bought at ₹200"],
              ["<font color='#d93025'><b>Stop loss</b></font>", "<b>25 points</b> below the buy price.", "Stop at ₹175 → loss ₹25 × 65 = ₹1,625 + charges"],
              ["<font color='#1f9d4c'><b>Target (normal day)</b></font>", "<b>25 points</b> above the buy price.", "Target ₹225 → profit ₹1,625 before charges"],
              ["<font color='#1f9d4c'><b>Target (trend day)</b></font>",
-              "If NIFTY has moved strongly in the trade's direction since 9:15 (net move ≥ 35% of the day's range), the target is the "
-              "first resistance on the option's own 5-min chart, at least +25 and at most +60 points.", "Target between ₹225 and ₹260"],
-             ["<b>Time</b>", "Anything still open at <b>15:15</b> is closed at the market price.", ""],
-             ["<b>Trailing stop</b>", "<b>OFF</b> by default (can be switched on in Settings).", ""]],
+              "NIFTY moved strongly the trade's way since 9:15 (≥ 35% of the day's range): first resistance on the option's 5-min chart, +25 to +60.", "₹225 to ₹260"]],
             [36 * mm, 88 * mm, 56 * mm])]
 
 S.append(PageBreak())
@@ -164,13 +166,16 @@ S += B(["Only the account owner switches Live on, on the <b>/live</b> page: past
         "<b>exact</b> internet (static) IP shown there on Groww, F&amp;O segment active, Groww balance at least <b>₹10,000</b> "
         "(₹15–20k suggested). Test connection places no order.",
         "Live orders: BUY at market, then Groww holds the stop loss and target (OCO). The desk sells when its own exit fires.",
-        "If the internet IP changes, Groww rejects orders (GA005): the desk switches Live <b>OFF</b> and pops up the trade for manual entry."])
+        "If the internet IP changes, Groww rejects orders (GA005): the desk switches Live <b>OFF</b> and pops up the trade for manual entry.",
+        "<b>Broker: Groww or Dhan</b> (drop-down at the top; locked while Live is ON). Dhan: Client ID + 24-h token (or PIN + TOTP) "
+        "on /live, Data API plan ₹499/month, static IP on Dhan; a live trade = one <b>Super Order</b> (BUY + target + stop, "
+        "INTRADAY). Untested with real Dhan orders (docs/DHAN.md)."])
 
 S += [KeepTogether([P("9. Please pay attention to", h2), box(B([
     "<b>Log in to Groww every morning before 9:15</b> (Authorize with Groww). An expired login = no data = no trades.",
     "Keep the Mac awake, the internet on and the desk page open in a browser during 9:15–15:15.",
-    "<b>At 15:15 open the Groww app and check that every position is closed.</b> Live orders are NRML: a position the desk "
-    "fails to close <b>stays open overnight</b>.",
+    "<b>At 15:15 open the broker's app and check that every position is closed.</b> Groww live orders are NRML: a position the desk "
+    "fails to close <b>stays open overnight</b> (Dhan's are INTRADAY: Dhan squares them off itself).",
     "If you place a trade by hand, <b>you</b> must also place its stop loss and target, and close it by 15:15.",
     "If the premium has already moved far from “Buy at”, it is not the same trade any more; the rules were tested at the desk's price.",
     "<b>Losses are normal.</b> In the 6-month test nearly half of the trades did not reach the target; the profit came from targets "

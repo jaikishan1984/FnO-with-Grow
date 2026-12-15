@@ -281,3 +281,43 @@ BUTTONS ALWAYS ON (user, 2026-12-13, supersedes "Market-hours controls" above): 
 every hour, also at night and weekends, so the Groww Live connection (token, IP, segment, balance) can be tested the
 evening before. `inst.session()` returns can_trade True always (`market_can_trade` keeps the old 15-min-before-open
 value); /api/kill accepts START any time. Entries still follow the rules' session times, so nothing trades off hours.
+OPENING SCALP (user, 2026-12-15, after a 9:15–9:50 fall the desk missed): setups opening_scalp_ce/pe in rules.yaml,
+`watch_only: true` = shown + paper-tracked as WATCHED, never counted, never a live order, never a pop-up. 9:15 candle sets
+the colour (`first_body`), a later 5-min candle the same colour with body ≥ 15, close in the top/bottom 30%, close beyond
+the previous candle's high/low (`prev_high`/`prev_low`) and beyond EMA 9; candles 9:20–10:25 (not_before 09:25, until
+10:30; a watch-only setup stops at its `until`), `max_per_day: 1`, no room rule. Per-setup overrides `chain` (ATM: delta
+nearest 0.5 in 0.35–0.65) and `exits` (SL 15 / T 25 option pts, `target.trend: fixed`). Watched and counted trades no longer
+block each other (one open at a time within each group). Test (135 Groww days, research script in scratch): 101 trades,
+45% targets, +₹12,398/lot, drawdown −₹4,661; the plain "break the FIRST candle" version lost money. Room rule kept on the
+6 S05 setups (before 10:15: room-ok signals +₹47k, room-blocked −₹21k). Old file data/research/rules.before-2026-12-15-opening-scalp.yaml.
+Opening scalp card (user, 2026-12-15): "⚡ Opening scalp · watch only" box right under the expiry banner, above "Today so far" (`scalp` in /api/state,
+`scalp_box` in main.py, renderScalp in app.js): the window, today's watched scalp trade (desk's own, else the catch-up
+replay's, marked "from today's replay"), and during 9:20–10:30 each side's checks met x/5 with what's missing. Positions
+now carry `setup`.
+Cache-busting: when changing static/app.js bump the ?v= in static/index.html; another session may have changed it (2026-12-15: it was 20261214d, so the scalp card stayed invisible in Chrome).
+Opening scalp 1:2 (user, 2026-12-15, later): stop 15 / target 30 option pts, up to 2 a day (one open at a time), candles
+9:20–10:20 (`until: "10:25"`). Test: 125 trades, 39% targets, +₹15,441/lot, drawdown −₹5,552, both halves positive.
+The desk may take a 2nd scalp on the candle where the 1st exited (the test skipped that candle). Old file
+data/research/rules.before-2026-12-15-scalp-1to2.yaml.
+OPENING SCALP COUNTED (user, 2026-12-15, final; supersedes watch-only / max 2 / 10:25 above): from 16 Dec the scalp is a
+normal COUNTED setup (`scalp: true`, no watch_only): paper trade, live order when Live is ON, trade pop-up. 9:15 + 9:20
+candles are only watched; entries on candles closing 9:30–10:20 (not_before 09:30, until 10:20; a scalp setup stops at
+its `until`), NO daily limit, SL 15 / T 30 (1:2), ATM (delta nearest 0.5). ONE trade open at a time shared with S05 (S05
+unchanged). Same candle with several setups → `Engine.prioritise` (rules.py): with the day's trend (9:15 open → close)
+first, then the scalp, then rules order; `priority_why` on the hit. Test 9:30–10:20, 135 days: 127 trades, 41% targets,
++₹22,142/lot, drawdown −₹6,410, both halves positive; one strike OTM and both-sides versions were worse. Engine fires on
+the same 181 candles as the study. Old file data/research/rules.before-2026-12-15-scalp-counted.yaml.
+Scalp v3 (user, 2026-12-15, latest): EMA 9 REMOVED from opening_scalp_ce/pe ("EMA lags; judge the trend by the candles").
+Instead the previous candle ALSO broke its previous high (CALL) / low (PUT) with no lower low / higher high (operands
+`prev2_high`/`prev2_low`) = a continuous move. Rest unchanged (9:15 colour, body ≥ 15, close top/bottom 30%, close beyond
+the previous candle, 9:30–10:20, no limit, ATM, SL 15 / T 30, counted). Test: 76 trades, 42% targets, +₹16,462/lot,
+drawdown −₹6,227, both halves positive; engine = study on 99 candles. Replay rows are frozen once closed
+(data/catchup/<date>.json): after a same-day rule change, remove stale rows there. Old file
+data/research/rules.before-2026-12-15-scalp-noema.yaml.
+FINAL TIMES (user, 2026-12-15, supersede the scalp/S05 start times above): scalp entries from the 9:20 candle close (9:25)
+to 10:20 (`not_before: "09:25"`; operand `run_up`/`run_down` = previous candle also broke its previous high/low, the 9:15
+candle counts as the start; replaces the prev2 conditions). S05: every S05 setup `not_before: "09:30"`; session
+no_entry_before 09:25 (inst.HOURS first_entry 09:25). Day range KEPT 9:15–9:35 (orb_minutes 20): the user suggested
+9:15–9:30, but on 135 days it cost ≈ ₹26k (28 early trades −₹14.7k); S05 from 9:30 vs 9:20 = identical results.
+Scalp from 9:25 test: 91 trades, 41% targets, +₹15,553/lot (the 9:25 entries alone: 18 trades, −₹1,088). Engine = study
+on 117 candles. Handover PDF updated (scalp section 3b, times). Old file data/research/rules.before-2026-12-15-scalp-noema.yaml.

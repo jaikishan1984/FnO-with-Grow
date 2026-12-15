@@ -103,6 +103,15 @@ class Desk:
         self.seen.add(key)
         side = hit["side"]
         opt_cfg, ex, ccfg = rules.get("option", {}), rules.get("exits", {}), rules.get("chain", {})
+        ex = {**ex, **(hit.get("setup_exits") or {})}      # per-setup exits / strike (user, 2026-12-15: opening scalp)
+        ccfg = {**ccfg, **(hit.get("setup_chain") or {})}
+        mpd = hit.get("setup_max_per_day")
+        if mpd:
+            d0 = ist_date(int(now))
+            n = sum(1 for x in self.signals if x.get("setup") == hit["setup"] and x.get("status") in ("approved", "observed")
+                    and ist_date(int(x["created"])) == d0)
+            if n >= mpd:
+                return None  # this setup already had its trade(s) today
         expiry = (date.fromisoformat(chain["expiry"]) if chain and chain.get("expiry")
                   else next_expiry(opt_cfg.get("expiry_weekday", 1), now))  # Groww's expiry handles holidays
         expiry_day = expiry == datetime.fromtimestamp(now, IST).date()
@@ -157,8 +166,8 @@ class Desk:
                       target_pct=round(100 * pl["target_pts"] / e, 1) if e else None,
                       sl_pct=round(100 * pl["sl_pts"] / e, 1) if e else None, exit_by="premium target, premium stop",
                       trail=pl.get("trail"), t1_premium=round(e + pl["t1_pts"], 2) if pl.get("t1_pts") else None)
-        from .live import ACCOUNT
-        sz = exits.lots_for(opt["ltp"], lot, rules.get("sizing") or {}, guard, ACCOUNT)
+        from .live import account_file   # the chosen broker's last balance check (Groww or Dhan)
+        sz = exits.lots_for(opt["ltp"], lot, rules.get("sizing") or {}, guard, account_file())
         lots = sz["lots"]
         sig["lots_why"] = sz["why"]
         if lots == 0:
@@ -257,7 +266,10 @@ class Desk:
         tp = self.today_positions(now)
         if g.get("max_trades_per_day", 2) and len(tp) >= g.get("max_trades_per_day", 2):  # 0 = no limit (user, 2026-12-10)
             v.append(f"max trades/day reached ({len(tp)})")
-        if sum(p["status"] == "open" for p in self.positions) >= g.get("max_open_positions", 1):
+        # watched (observed) trades and counted trades never block each other (user, 2026-12-15: the watch-only opening
+        # scalp must not stop a real S05 trade); within each group one at a time
+        if sum(p["status"] == "open" and bool(p.get("observed")) == bool(sig.get("late"))
+               for p in self.positions) >= g.get("max_open_positions", 1):
             v.append("a position is already open")
         r = self.realised_today(now)
         if g.get("max_daily_loss_inr", 1500) and -r >= g.get("max_daily_loss_inr", 1500):  # 0 = no day stop
@@ -286,6 +298,7 @@ class Desk:
         pos["target_on"] = sig.get("target_on", "index")
         pos["sl_on"] = sig.get("sl_on", "index")
         pos["quality"] = sig.get("quality")
+        pos["setup"] = sig.get("setup")  # which setup took it (opening scalp card, 2026-12-15)
         for k in ("trail", "t1_premium", "target_kind"):  # trailing stop (2026-12-13): only trend-day trades carry `trail`
             if sig.get(k):
                 pos[k] = sig[k]

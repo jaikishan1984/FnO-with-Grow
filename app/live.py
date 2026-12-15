@@ -16,6 +16,11 @@ Watched trades (after 14:30), replay/adopted trades and trades from before Live 
 Safety: Stop trading (kill switch), Live OFF, or a changed internet IP stop NEW live entries; exits always go out.
 Claude never runs this against Groww: only the user's desk does, after the user saved their key and switched Live on.
 
+DHAN (user, 2026-12-14, broker drop-down, app/broker.py): the same mirror on Dhan (app/dhan.py, docs/DHAN.md): the entry is
+a Super Order (BUY MARKET INTRADAY + target + stop legs held by Dhan), the legs are moved to the fill-shifted prices,
+the target leg is raised by the in-trade rule, desk exits cancel both legs and SELL what Dhan's positions say is held.
+Dhan login/IP in .secrets/dhan.json, account check in data/dhan_account.json. Tested only against tests/fake_dhan.py.
+
 Files (per desk): .secrets/groww_trade.json {api_key, totp_secret, ip} (chmod 600), .secrets/groww_trade_token.json,
 data/live.json {on, since}. Groww docs: https://groww.in/trade-api/docs/curl
 """
@@ -37,6 +42,8 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
+from . import broker
+from . import dhan
 from . import instrument as inst
 from .indicators import IST
 from .paths import DATA, SECRETS
@@ -63,10 +70,32 @@ class LiveError(Exception):
         self.code = code
 
 
+# ── broker (user, 2026-12-14): Groww (default) or Dhan, picked per desk by the drop-down (app/broker.py) ────────────
+def is_dhan() -> bool:
+    return broker.current() == "dhan"
+
+
+def BN() -> str:
+    """The broker's name for messages: "Groww" or "Dhan"."""
+    return broker.label()
+
+
+async def _dh(coro):
+    """Run a Dhan call; its errors become LiveError like Groww's."""
+    try:
+        return await coro
+    except dhan.DhanError as e:
+        raise LiveError(str(e), getattr(e, "code", "")) from None
+
+
+def _cred_file() -> Path:
+    return dhan.CRED if is_dhan() else CRED
+
+
 # ── settings ─────────────────────────────────────────────────────────────────────────────────────────────────────
 def creds() -> dict:
     try:
-        return json.loads(CRED.read_text())
+        return json.loads(_cred_file().read_text())
     except (OSError, ValueError):
         return {}
 
@@ -87,11 +116,12 @@ def save_creds(api_key: str | None, totp_secret: str | None, ip: str) -> None:
 
 
 def _write_creds(c: dict) -> None:
+    f = _cred_file()
     SECRETS.mkdir(parents=True, exist_ok=True)
-    tmp = CRED.with_suffix(".tmp")
+    tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps(c))
     tmp.chmod(0o600)
-    tmp.replace(CRED)
+    tmp.replace(f)
 
 
 def ip_confirmed() -> str | None:
@@ -116,15 +146,25 @@ def all_switches() -> list[Path]:
     return [root / "live.json"] + sorted((root / "inst").glob("*/live.json"))
 
 
-IP_STEPS = ("Groww accepts API orders only from an IP registered on your Groww account. Open groww.in → Trading APIs, "
-            "add your internet IP in the static IP section, then on this desk's Live page tick “I have registered this IP "
-            "on Groww” and switch Live ON again.")
+GROWW_IP_STEPS = ("Groww accepts API orders only from an IP registered on your Groww account. Open groww.in → Trading APIs, "
+                  "add your internet IP in the static IP section, then on this desk's Live page tick “I have registered this IP "
+                  "on Groww” and switch Live ON again.")
+DHAN_IP_STEPS = ("Dhan accepts API orders only from the static IP whitelisted on your Dhan account. Open web.dhan.co → Profile → "
+                 "Trading & Data APIs → Static IP, add your internet IP (it is locked for 7 days once set), then on this desk's "
+                 "Live page tick “I have registered this IP on Dhan” and switch Live ON again.")
+
+
+def ip_steps() -> str:
+    return DHAN_IP_STEPS if is_dhan() else GROWW_IP_STEPS
+
+
+IP_STEPS = GROWW_IP_STEPS   # kept for old imports
 
 
 def ip_rejected(err: str) -> None:
     """User, 2026-12-11: Groww refused an order for the IP (GA005): stop live entries on EVERY desk of this user, so the
     next signals don't hit the same wall, and ask for the IP to be registered and confirmed again."""
-    why = f"Groww rejected a live order: no registered IP ({err[:120]})"
+    why = f"{BN()} rejected a live order: no registered IP ({err[:120]})"
     for f in all_switches():
         try:
             cur = json.loads(f.read_text()) if f.exists() else {}
@@ -136,12 +176,13 @@ def ip_rejected(err: str) -> None:
     c.pop("ip_confirmed", None)
     _write_creds(c)
     journal("live_off", why=why)
-    alert(f"⛔ LIVE switched OFF on all your desks: {why}. {IP_STEPS}")
+    alert(f"⛔ LIVE switched OFF on all your desks: {why}. {ip_steps()}")
 
 
 def is_ip_error(err: str) -> bool:
     e = err.lower()
-    return "ga005" in e or "registered ip" in e or "register your ip" in e
+    return ("ga005" in e or "registered ip" in e or "register your ip" in e
+            or "static ip" in e or "whitelist" in e or "ip not allowed" in e)   # Dhan: no code documented (docs/DHAN.md)
 
 
 def switch() -> dict:
@@ -154,11 +195,13 @@ def switch() -> dict:
 def set_switch(on: bool) -> None:
     SWITCH.write_text(json.dumps({"on": on, "since": time.time()}))
     journal("live_on" if on else "live_off")
-    alert(("🔴 LIVE trading switched ON: rule trades now place real Groww orders." if on
+    alert((f"🔴 LIVE trading switched ON: rule trades now place real {BN()} orders." if on
            else "Live trading switched OFF: new trades are paper only. An open live trade is still managed."), "info")
 
 
 def configured() -> bool:
+    if is_dhan():
+        return dhan.configured()
     c = creds()
     return bool(c.get("api_key") and c.get("totp_secret"))
 
@@ -207,6 +250,8 @@ def _next_6am() -> float:
 
 
 async def token(force: bool = False) -> str:
+    if is_dhan():
+        return await _dh(dhan.token(force))
     if not force:
         try:
             tk = json.loads(TOKEN.read_text())
@@ -264,6 +309,11 @@ async def call(method: str, path: str, *, params: dict | None = None, body: dict
 
 SEG_NAME = {"FNO": "F&O (futures & options)", "COMMODITY": "Commodity", "CASH": "Equity cash"}
 ACCOUNT = DATA / "groww_account.json"   # last segment check, so the page shows it after a restart
+DHAN_ACCOUNT = DATA / "dhan_account.json"
+
+
+def account_file() -> Path:
+    return DHAN_ACCOUNT if is_dhan() else ACCOUNT
 # user, 2026-12-11: money on the Groww account. Live needs at least MIN_BALANCE available for buying options (less can't
 # hold a position worth trading); the suggestion per desk is the user's own guidance, shown on the Live page.
 MIN_BALANCE = 10_000
@@ -295,9 +345,11 @@ def _balance(m: dict) -> tuple[float | None, str]:
 async def account_check(force: bool = False) -> dict:
     """User, 2026-12-11: is this desk's segment enabled on the user's Groww account? Read-only (/v1/user/detail:
     active_segments e.g. CASH/FNO/COMMODITY, nse_enabled, bse_enabled). Re-checked every 30 min while Live is ON."""
-    old = STATE.get("account") or _account_saved()
+    old = account_view()
     if not force and old and "balance" in old and time.time() - old.get("t", 0) < 1800:   # old saves had no balance
         return old
+    if is_dhan():
+        return await _account_dhan(old)
     try:
         u = await call("GET", "/v1/user/detail")
     except (LiveError, httpx.HTTPError) as e:
@@ -322,11 +374,7 @@ async def account_check(force: bool = False) -> dict:
          "need": f"{SEG_NAME.get(SEG, SEG)} on {EXCH}", "ok": not missing, "missing": missing, "error": None,
          "balance": bal, "balance_kind": bal_kind, "balance_error": bal_err,
          "balance_ok": bal is not None and bal >= MIN_BALANCE}
-    STATE["account"] = a
-    try:
-        ACCOUNT.write_text(json.dumps(a))
-    except OSError:
-        pass
+    _account_store(a)
     if bal is not None and bal < MIN_BALANCE:
         alert(f"Groww balance is ₹{bal:,.0f}: below ₹{MIN_BALANCE:,}, so no live {inst.NAME} trades can be placed. Add money "
               f"on Groww (suggested for {inst.NAME}: {SUGGEST.get(inst.KEY, '₹10,000+')}). Trades stay paper.", "warn")
@@ -336,34 +384,79 @@ async def account_check(force: bool = False) -> dict:
     return a
 
 
+def _account_store(a: dict) -> None:
+    a["broker"] = broker.current()
+    STATE["account"] = a
+    try:
+        account_file().write_text(json.dumps(a))
+    except OSError:
+        pass
+
+
+async def _account_dhan(old: dict | None) -> dict:
+    """Dhan: GET /v2/profile (activeSegment, if Dhan reports it) + GET /v2/fundlimit (availabelBalance). Read-only."""
+    try:
+        prof, bal, bal_kind, bal_err = await _dh(dhan.account())
+    except (LiveError, httpx.HTTPError) as e:
+        a = {**(old or {}), "t": time.time(), "error": str(e)[:160]}
+        STATE["account"] = a
+        return a
+    segs = prof.get("segments")
+    word = dhan.SEG_WORD.get(SEG, SEG)
+    missing = [] if segs is None or any(word.lower() in s.lower() for s in segs) else [f"the {SEG_NAME.get(SEG, SEG)} segment"]
+    a = {"t": time.time(), "segments": segs if segs is not None else ["not reported by Dhan"],
+         "need": f"{SEG_NAME.get(SEG, SEG)} on {EXCH}", "ok": not missing, "missing": missing, "error": None,
+         "balance": bal, "balance_kind": bal_kind, "balance_error": bal_err,
+         "balance_ok": bal is not None and bal >= MIN_BALANCE, "data_plan": prof.get("data_plan")}
+    _account_store(a)
+    if bal is not None and bal < MIN_BALANCE:
+        alert(f"Dhan balance is ₹{bal:,.0f}: below ₹{MIN_BALANCE:,}, so no live {inst.NAME} trades can be placed. Add money "
+              f"on Dhan (suggested for {inst.NAME}: {SUGGEST.get(inst.KEY, '₹10,000+')}). Trades stay paper.", "warn")
+    if missing:
+        alert(f"Your Dhan account does not have {' and '.join(missing)} enabled, so live {inst.NAME} orders can't be placed. "
+              f"Activate it on web.dhan.co (Profile → Segments), then test again. Trades stay paper.", "warn")
+    return a
+
+
 def _account_saved() -> dict | None:
     try:
-        return json.loads(ACCOUNT.read_text())
+        return json.loads(account_file().read_text())
     except (OSError, ValueError):
         return None
 
 
 def account_view() -> dict | None:
-    return STATE.get("account") or _account_saved()
+    a = STATE.get("account")
+    if a and a.get("broker", "groww") == broker.current():
+        return a
+    return _account_saved()
 
 
 async def place(symbol: str, qty: int, side: str, ref: str) -> dict:
+    if is_dhan():
+        return await _dh(dhan.place(symbol, qty, side, ref))
     return await call("POST", "/v1/order/create", body={
         "trading_symbol": symbol, "quantity": int(qty), "validity": "DAY", "exchange": EXCH, "segment": SEG,
         "product": "NRML", "order_type": "MARKET", "transaction_type": side, "order_reference_id": ref})
 
 
 async def detail(oid: str) -> dict:
+    if is_dhan():
+        return await _dh(dhan.detail(oid))
     return await call("GET", f"/v1/order/detail/{oid}", params={"segment": SEG})
 
 
 async def held(symbol: str) -> int:
     """Lots still held at Groww for this contract (net quantity of today's position)."""
+    if is_dhan():
+        return await _dh(dhan.held(symbol))
     d = await call("GET", "/v1/positions/trading-symbol", params={"trading_symbol": symbol, "segment": SEG})
     return int(sum(float(p.get("quantity") or 0) for p in d.get("positions", []) if p.get("trading_symbol", symbol) == symbol))
 
 
 async def last_sell(symbol: str, after: float) -> float | None:
+    if is_dhan():
+        return await _dh(dhan.last_sell(symbol, after))
     d = await call("GET", "/v1/order/list", params={"segment": SEG, "page": 0, "page_size": 100})
     best = None
     for o in d.get("order_list", []):
@@ -377,7 +470,9 @@ def _tick(x: float) -> str:
     return f"{max(0.05, round(round(x / 0.05) * 0.05, 2)):.2f}"
 
 
-async def oco_create(symbol: str, qty: int, target: float, stop: float, ref: str) -> dict:
+async def oco_create(symbol: str, qty: int, target: float, stop: float, ref: str, entry_oid: str | None = None) -> dict:
+    if is_dhan():   # Dhan: the Super Order's own target / stop legs, moved to the fill-shifted prices
+        return await _dh(dhan.protect(entry_oid, target, stop))
     return await call("POST", "/v1/order-advance/create", body={
         "reference_id": ref, "smart_order_type": "OCO", "segment": SEG, "trading_symbol": symbol, "quantity": int(qty),
         "net_position_quantity": int(qty), "transaction_type": "SELL",
@@ -387,11 +482,15 @@ async def oco_create(symbol: str, qty: int, target: float, stop: float, ref: str
 
 
 async def oco_modify_target(oco_id: str, target: float) -> dict:
+    if is_dhan():
+        return await _dh(dhan.modify_target(oco_id, target))
     return await call("PUT", f"/v1/order-advance/modify/{oco_id}",
                       body={"smart_order_type": "OCO", "segment": SEG, "target": {"trigger_price": _tick(target)}})
 
 
 async def oco_cancel(oco_id: str) -> dict:
+    if is_dhan():
+        return await _dh(dhan.cancel_exits(oco_id))
     return await call("POST", f"/v1/order-advance/cancel/{SEG}/OCO/{oco_id}")
 
 
@@ -432,6 +531,8 @@ def _expiry_of(p: dict) -> date | None:
 
 
 async def contract(p: dict) -> tuple[str, int]:
+    if is_dhan():
+        return await _dh(dhan.contract(p))
     rows = await instruments()
     hit = next((x for x in rows if x["trading_symbol"] == p["trading_symbol"]), None)
     if not hit:
@@ -457,8 +558,9 @@ async def check_ip(force: bool = False) -> str | None:
     was = STATE["ip_ok"]
     STATE["ip_now"], STATE["ip_ok"] = ip, (not reg or ip == reg)
     if reg and ip != reg and was is not False:
-        alert(f"Your internet IP changed: {reg} → {ip}. Groww will reject orders from this IP. New live trades are PAUSED. "
-              f"Register {ip} on Groww (Trading APIs page), then click “I've registered the new IP” on the Live page.")
+        alert(f"Your internet IP changed: {reg} → {ip}. {BN()} will reject orders from this IP. New live trades are PAUSED. "
+              f"Register {ip} on {BN()} ({'Trading APIs page' if not is_dhan() else 'web.dhan.co → Static IP'}), then click "
+              f"“I've registered the new IP” on the Live page.")
     elif reg and ip == reg and was is False:
         alert(f"Internet IP is back to the registered {reg}: live trading resumes.", "info")
     return ip
@@ -497,25 +599,25 @@ async def sync(desk, t: float, guard: dict) -> None:
                 p["live"] = {"state": "skipped", "why": "Stop trading is on"}
             elif STATE["ip_ok"] is False:
                 p["live"] = {"state": "skipped", "why": f"internet IP changed to {STATE['ip_now']} (not registered)"}
-                alert(f"Live entry for {p['contract']} skipped: your internet IP is now {STATE['ip_now']}. {IP_STEPS}")
+                alert(f"Live entry for {p['contract']} skipped: your internet IP is now {STATE['ip_now']}. {ip_steps()}")
             elif (acc := await account_check()) and acc.get("ok") is False:
                 # user, 2026-12-11: the desk's segment (F&O on NSE/BSE, Commodity on MCX) must be enabled on Groww
-                p["live"] = {"state": "skipped", "why": f"Groww account: {' and '.join(acc['missing'])} not enabled"}
-                alert(f"Live entry for {p['contract']} skipped (paper only): your Groww account does not have "
+                p["live"] = {"state": "skipped", "why": f"{BN()} account: {' and '.join(acc['missing'])} not enabled"}
+                alert(f"Live entry for {p['contract']} skipped (paper only): your {BN()} account does not have "
                       f"{' and '.join(acc['missing'])} enabled.", "warn")
             elif not acc or not acc.get("balance_ok"):
                 # user, 2026-12-11: at least ₹10,000 available on Groww, else no live entry
                 bal = (acc or {}).get("balance")
-                p["live"] = {"state": "skipped", "why": f"Groww balance {'unknown' if bal is None else f'₹{bal:,.0f}'} "
+                p["live"] = {"state": "skipped", "why": f"{BN()} balance {'unknown' if bal is None else f'₹{bal:,.0f}'} "
                                                         f"(needs ₹{MIN_BALANCE:,}+)"}
-                alert(f"Live entry for {p['contract']} skipped (paper only): Groww balance "
+                alert(f"Live entry for {p['contract']} skipped (paper only): {BN()} balance "
                       f"{'could not be read' if bal is None else f'is ₹{bal:,.0f}'}; at least ₹{MIN_BALANCE:,} is needed.", "warn")
             elif not ip_confirmed() or (STATE["ip_now"] and ip_confirmed() != STATE["ip_now"]):
                 # user, 2026-12-11: no live order until the user confirmed this exact IP is registered on Groww
-                p["live"] = {"state": "skipped", "why": "IP not confirmed as registered on Groww"}
+                p["live"] = {"state": "skipped", "why": f"IP not confirmed as registered on {BN()}"}
                 alert(f"Live entry for {p['contract']} skipped (paper only): the IP {STATE['ip_now'] or ''} is not confirmed as "
-                      f"registered on Groww. {IP_STEPS}")
-                alert(f"Trade {p['contract']} NOT sent to Groww: your internet IP changed. It runs as paper only.")
+                      f"registered on {BN()}. {ip_steps()}")
+                alert(f"Trade {p['contract']} NOT sent to {BN()}: your internet IP changed. It runs as paper only.")
             else:
                 await _enter(p, t)
             _save(p, live=p["live"])
@@ -525,20 +627,27 @@ async def sync(desk, t: float, guard: dict) -> None:
         except LiveError as e:
             STATE["last_error"] = str(e)
             if L["state"] in ("protected", "exit_sent", "entry_sent"):
-                alert(f"Groww error on the LIVE trade {p['contract']}: {e}. Check it in the Groww app.", "warn")
+                alert(f"{BN()} error on the LIVE trade {p['contract']}: {e}. Check it in the {BN()} app.", "warn")
 
 
 async def _enter(p: dict, t: float) -> None:
     try:
         sym, lot = await contract(p)
         qty = max(1, int(p.get("lots", 1))) * lot
+        if is_dhan():   # Dhan: entry, target and stop in one Super Order (target/stop legs held by Dhan)
+            o = await _dh(dhan.super_buy(sym, qty, p["target_premium"], p["sl_premium"], f"D{p['id'][:8]}E1"))
+            p["live"] = {"state": "entry_sent", "symbol": sym, "qty": qty, "entry_oid": o.get("order_id"), "sent": t,
+                         "status": o.get("order_status"), "broker": "dhan"}
+            alert(f"🔴 LIVE BUY sent to Dhan: {sym} × {qty} (market, Super Order with target ₹{p['target_premium']:.2f} / "
+                  f"stop ₹{p['sl_premium']:.2f}).", "info")
+            return
         o = await place(sym, qty, "BUY", f"D{p['id'][:8]}E1")
         p["live"] = {"state": "entry_sent", "symbol": sym, "qty": qty, "entry_oid": o.get("groww_order_id"), "sent": t,
                      "status": o.get("order_status")}
         alert(f"🔴 LIVE BUY sent: {sym} × {qty} (market).", "info")
     except (LiveError, httpx.HTTPError) as e:
         p["live"] = {"state": "failed", "why": str(e)}
-        alert(f"Groww REJECTED the live entry for {p['contract']}: {e}. The trade runs as paper only.")
+        alert(f"{BN()} REJECTED the live entry for {p['contract']}: {e}. The trade runs as paper only.")
         if is_ip_error(str(e)):
             ip_rejected(str(e))
 
@@ -561,22 +670,26 @@ async def _step(p: dict, L: dict, t: float) -> None:
         elif d.get("order_status") in DEAD:
             L.update(state="failed", why=d.get("remark") or d.get("order_status"))
             _save(p, live=L)
-            alert(f"Groww {d.get('order_status')} the live entry for {p['contract']}: {d.get('remark') or ''}. Paper only.")
+            alert(f"{BN()} {d.get('order_status')} the live entry for {p['contract']}: {d.get('remark') or ''}. Paper only.")
             return
         elif t - L.get("sent", t) > 60 and not L.get("slow_alerted"):
             L["slow_alerted"] = True
-            alert(f"The live BUY for {p['contract']} isn't filled after a minute ({d.get('order_status')}). Check the Groww app.", "warn")
+            alert(f"The live BUY for {p['contract']} isn't filled after a minute ({d.get('order_status')}). Check the {BN()} app.", "warn")
             return
         else:
             return
     if st == "filled":
         if p["status"] == "open":
-            o = await oco_create(L["symbol"], L["qty"], p["target_premium"], p["sl_premium"], f"D{p['id'][:8]}O1")
+            o = await oco_create(L["symbol"], L["qty"], p["target_premium"], p["sl_premium"], f"D{p['id'][:8]}O1",
+                                 entry_oid=L.get("entry_oid"))
             L.update(state="protected", oco_id=o.get("smart_order_id"), oco_target=p["target_premium"], oco_stop=p["sl_premium"])
             _save(p, live=L)
-            alert(f"Target ₹{p['target_premium']:.2f} and stop-loss ₹{p['sl_premium']:.2f} placed at Groww (OCO).", "info")
+            alert(f"Target ₹{p['target_premium']:.2f} and stop-loss ₹{p['sl_premium']:.2f} placed at {BN()} "
+                  f"({'Super Order legs' if is_dhan() else 'OCO'}).", "info")
             return
         L["state"] = "protected"  # the desk already closed it: go straight to the exit
+        if is_dhan():   # Dhan's Super Order legs exist from the start: cancel them before selling (never leave a stray SELL)
+            L["oco_id"] = L.get("entry_oid")
         st = "protected"
     if st == "protected":
         if p["status"] == "open":
@@ -584,15 +697,15 @@ async def _step(p: dict, L: dict, t: float) -> None:
                 await oco_modify_target(L["oco_id"], p["target_premium"])
                 L["oco_target"] = p["target_premium"]
                 _save(p, live=L)
-                alert(f"Groww target moved to ₹{p['target_premium']:.2f} (in-trade rule).", "info")
+                alert(f"{BN()} target moved to ₹{p['target_premium']:.2f} (in-trade rule).", "info")
             if t - STATE["checked"].get(p["id"], 0) >= 5:
                 STATE["checked"][p["id"]] = t
                 if await held(L["symbol"]) <= 0:  # Groww's OCO already sold it
                     fill = await last_sell(L["symbol"], L.get("filled_at", 0)) or p.get("ltp") or p["entry_premium"]
-                    why = "target at Groww" if fill >= p["entry_premium"] else "stop loss at Groww"
-                    L.update(state="closed", exit_fill=fill, exit_by="groww_oco")
+                    why = f"target at {BN()}" if fill >= p["entry_premium"] else f"stop loss at {BN()}"
+                    L.update(state="closed", exit_fill=fill, exit_by="dhan_super" if is_dhan() else "groww_oco")
                     _close_paper(p, fill, why, t)
-                    alert(f"LIVE trade closed by Groww ({why}) at ₹{fill:.2f}.", "info")
+                    alert(f"LIVE trade closed by {BN()} ({why}) at ₹{fill:.2f}.", "info")
             return
         # the desk decided to exit (early exit, square-off, candle exit, target/stop seen first by the desk)
         if L.get("oco_id"):
@@ -603,11 +716,11 @@ async def _step(p: dict, L: dict, t: float) -> None:
         n = await held(L["symbol"])
         if n <= 0:
             fill = await last_sell(L["symbol"], L.get("filled_at", 0)) or p.get("exit_premium")
-            L.update(state="closed", exit_fill=fill, exit_by="groww_oco")
-            _close_paper(p, fill, p.get("exit_reason") or "closed at Groww", t)
+            L.update(state="closed", exit_fill=fill, exit_by="dhan_super" if is_dhan() else "groww_oco")
+            _close_paper(p, fill, p.get("exit_reason") or f"closed at {BN()}", t)
             return
         o = await place(L["symbol"], min(n, L["qty"]), "SELL", f"D{p['id'][:8]}X{L.get('exit_tries', 0) + 1}")
-        L.update(state="exit_sent", exit_oid=o.get("groww_order_id"), exit_sent=t, exit_tries=L.get("exit_tries", 0) + 1)
+        L.update(state="exit_sent", exit_oid=o.get("order_id") if is_dhan() else o.get("groww_order_id"), exit_sent=t, exit_tries=L.get("exit_tries", 0) + 1)
         _save(p, live=L)
         alert(f"🔴 LIVE SELL sent: {L['symbol']} × {min(n, L['qty'])} ({p.get('exit_reason')}).", "info")
         return
@@ -622,10 +735,10 @@ async def _step(p: dict, L: dict, t: float) -> None:
             if L.get("exit_tries", 1) < 3:
                 L["state"] = "protected"   # try again (held() is checked first)
                 L.pop("oco_id", None)
-                alert(f"Groww {d.get('order_status')} the live SELL for {p['contract']} ({d.get('remark') or ''}). Retrying.", "warn")
+                alert(f"{BN()} {d.get('order_status')} the live SELL for {p['contract']} ({d.get('remark') or ''}). Retrying.", "warn")
             else:
                 L["state"] = "exit_failed"
-                alert(f"⚠ CLOSE {L['symbol']} YOURSELF in the Groww app: the desk's SELL was rejected 3 times "
+                alert(f"⚠ CLOSE {L['symbol']} YOURSELF in the {BN()} app: the desk's SELL was rejected 3 times "
                       f"({d.get('remark') or d.get('order_status')}).")
             _save(p, live=L)
 
@@ -636,7 +749,7 @@ def view(desk=None) -> dict:
     trades = [{"contract": p["contract"], **{k: p["live"].get(k) for k in ("state", "symbol", "qty", "fill", "exit_fill", "why")},
                "status": p["status"]} for p in (desk.positions if desk else []) if p.get("live")
               and datetime.fromtimestamp(p.get("opened", 0), IST).date() == datetime.now(IST).date()]
-    return {"configured": configured(), "on": bool(sw.get("on")), "since": sw.get("since"), "off_why": sw.get("why"),
+    return {"broker": broker.current(), "broker_label": BN(), "configured": configured(), "on": bool(sw.get("on")), "since": sw.get("since"), "off_why": sw.get("why"),
             "ip_confirmed": c.get("ip_confirmed"), "account": account_view(),
             "ip_registered": c.get("ip"), "ip_now": STATE["ip_now"], "ip_ok": STATE["ip_ok"],
             "alerts": [a for a in STATE["alerts"] if now - a["t"] < 6 * 3600][-8:],

@@ -36,7 +36,7 @@ MCX = I.get("exchange") == "MCX"
 PACE = float(I.get("pace", 1))
 OI_RULES = bool(I.get("oi_rules", True))
 # market hours and the rules' times (user, 2026-12-11: Natural Gas runs the full MCX day; NSE/BSE keep NIFTY's)
-HOURS = {"open": "09:15", "close": "15:30", "range_minutes": 20, "first_entry": "09:20", "last_entry": "14:45",
+HOURS = {"open": "09:15", "close": "15:30", "range_minutes": 20, "first_entry": "09:25", "last_entry": "14:45",
          "square_off": "15:15", "observe_until": "15:20", "observe_square_off": "15:29", "first_hour_end": "10:30",
          **(I.get("hours") or {})}
 OWN_HOURS = bool(I.get("hours"))

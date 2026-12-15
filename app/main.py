@@ -22,7 +22,9 @@ from .glitches import Glitches
 from . import charges as charges_mod
 from . import chain as ch
 from . import archive, gaps, manage, pulse, server_mode
-from . import live as lt  # real Groww orders (app/live.py); `live` here is the Groww data feed
+from . import live as lt  # real Groww / Dhan orders (app/live.py); `live` here is the Groww data feed
+from . import broker  # which broker this desk uses: Groww (default) or Dhan (user, 2026-12-14)
+from . import dhan
 from . import instrument as inst  # which instrument this desk trades (config/instruments.yaml)
 from .groww_data import TF_SECONDS, GrowwFeed, GrowwMock, RealClock, is_market_open, parse_candles, parse_oi
 from .groww_oauth import GROWW_CALLBACK, MCP_URL, GrowwOAuth
@@ -80,7 +82,25 @@ def _live_ready():
 GLITCH = Glitches()
 inst.load_cached()
 live = GrowwFeed("groww", GLITCH.wrap(mcp.call_tool), RealClock(), lambda: load("groww_tools.yaml"), _live_ready)
-S = {"provider": live, "mock": None, "dry_done": False, "desk": Desk().restore_today(time.time(), _day_qty()), "candles": {"5m": [], "15m": []}, "chain": None, "chain_at": 0,
+# user, 2026-12-14: Dhan answers the same Groww tool calls (app/dhan.py), so the same feed code runs on Dhan data
+DHAN_DATA = dhan.DhanData()
+dhan_feed = GrowwFeed("dhan", GLITCH.wrap(DHAN_DATA.call_tool), RealClock(), lambda: load("groww_tools.yaml"), dhan.ready)
+
+
+def real_feed() -> GrowwFeed:
+    """The market-data feed of the broker chosen in the drop-down (practice days use GrowwMock instead)."""
+    return dhan_feed if broker.current() == "dhan" else live
+
+
+def auth_status() -> dict:
+    """Is the chosen broker's data login usable? ({authorized, broker, label, …} for the header pill and the tabs.)"""
+    if broker.current() == "dhan":
+        ok, why = dhan.ready()
+        return {"authorized": ok, "why": why, "broker": "dhan", "label": "Dhan", **dhan.status()}
+    return {**oauth.status(), "broker": "groww", "label": "Groww"}
+
+
+S = {"provider": real_feed(), "mock": None, "dry_done": False, "desk": Desk().restore_today(time.time(), _day_qty()), "candles": {"5m": [], "15m": []}, "chain": None, "chain_at": 0,
      "snapshot": {}, "chain_view": None, "last_eval_bar": None, "rules_errors": [], "status": "", "error": None,
      "last_update": None, "wake": 0, "day": str(ist_date(int(time.time())))}
 
@@ -371,6 +391,7 @@ def trade_alerts(desk: Desk, t: float) -> list[dict]:
     live_on = sw.get("on", False) and lt.configured()
     live_since = sw.get("since") or 0
     hm = lambda x: datetime.fromtimestamp(x, IST).strftime("%H:%M") if x else None  # noqa: E731
+    bn = lt.BN()
     out = []
     for p in desk.positions:
         if p.get("observed") or p.get("kind") != "paper" or datetime.fromtimestamp(p.get("opened", 0), IST).date() != today:
@@ -379,19 +400,20 @@ def trade_alerts(desk: Desk, t: float) -> list[dict]:
         L = p.get("live") or {}
         st = L.get("state")
         if st in ("entry_sent", "filled", "protected", "exit_sent", "closed"):
-            action, why = "placed", {"entry_sent": "BUY order sent to Groww", "filled": f"bought on Groww at ₹{L.get('fill')}",
-                                     "protected": f"bought on Groww at ₹{L.get('fill')}, target + stop placed (OCO)",
-                                     "exit_sent": "SELL order sent to Groww", "closed": "closed on Groww"}[st]
+            action, why = "placed", {"entry_sent": f"BUY order sent to {bn}", "filled": f"bought on {bn} at ₹{L.get('fill')}",
+                                     "protected": f"bought on {bn} at ₹{L.get('fill')}, target + stop placed "
+                                                  f"({'Super Order' if L.get('broker') == 'dhan' else 'OCO'})",
+                                     "exit_sent": f"SELL order sent to {bn}", "closed": f"closed on {bn}"}[st]
         elif st in ("failed", "skipped"):
-            action, why = "manual", f"NOT placed on Groww: {L.get('why') or st}"
+            action, why = "manual", f"NOT placed on {bn}: {L.get('why') or st}"
         elif st == "exit_failed":
-            action, why = "manual", "Groww rejected the SELL 3 times: close it yourself in the Groww app"
+            action, why = "manual", f"{bn} rejected the SELL 3 times: close it yourself in the {bn} app"
         elif live_on and p["status"] == "open" and p.get("opened", 0) >= live_since and t - p.get("opened", t) > 30:
-            action, why = "manual", "Live is ON but no order went to Groww within 30 s"
+            action, why = "manual", f"Live is ON but no order went to {bn} within 30 s"
         elif live_on and p["status"] == "open" and p.get("opened", 0) >= live_since:
-            action, why = "pending", "sending to Groww…"
-        elif live_on and p.get("opened", 0) >= live_since:   # closed, but no order ever went to Groww
-            action, why = "manual", "Live was ON but no order went to Groww"
+            action, why = "pending", f"sending to {bn}…"
+        elif live_on and p.get("opened", 0) >= live_since:   # closed, but no order ever went to the broker
+            action, why = "manual", f"Live was ON but no order went to {bn}"
         elif live_on:
             action, why = "paper", "paper trade (opened before Live was switched ON): place it yourself if you want it real"
         else:
@@ -414,12 +436,14 @@ def feed_alert(t: float) -> dict | None:
     if dry() or not is_market_open(t):
         return None
     why = None
-    if not oauth.access_token():
-        why = "Groww is not authorised (login expired): click Authorize with Groww"
+    au = auth_status()
+    if not au["authorized"]:
+        why = (au.get("why") or "Dhan is not connected") if au["broker"] == "dhan" else \
+            "Groww is not authorised (login expired): click Authorize with Groww"
     elif S["error"]:
         why = f"desk error: {S['error'][:160]}"
     elif S["last_update"] and t - S["last_update"] > 90:
-        why = f"no Groww data for {int((t - S['last_update']) // 60)} min {int((t - S['last_update']) % 60)} s"
+        why = f"no {au['label']} data for {int((t - S['last_update']) // 60)} min {int((t - S['last_update']) % 60)} s"
     return {"why": why, "since": S["last_update"]} if why else None
 
 
@@ -809,7 +833,7 @@ def dryrun_control(body: dict = Body(...)):
 
 @app.post("/api/dryrun/stop")
 def dryrun_stop():
-    S.update(provider=live, mock=None, dry_done=False, desk=Desk().restore_today(time.time(), _day_qty()), candles={"5m": [], "15m": []}, chain=None, chain_at=0,
+    S.update(provider=real_feed(), mock=None, dry_done=False, desk=Desk().restore_today(time.time(), _day_qty()), candles={"5m": [], "15m": []}, chain=None, chain_at=0,
              snapshot={}, chain_view=None, last_eval_bar=None, wake=0, report_saved=None)
     return {"ok": True}
 
@@ -1044,7 +1068,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
     start = tuple(map(int, sess.get("no_entry_before", "09:40").split(":")))
     end = tuple(map(int, sess.get("no_entry_after", "11:00").split(":")))
     if live and S["status"]:
-        return {"tone": "idle", "title": "Connect Groww first", "lines": [S["status"]]}
+        return {"tone": "idle", "title": f"Connect {lt.BN()} first", "lines": [S["status"]]}
     if day_over(t) and not any(p["status"] == "open" for p in desk.positions):
         r = day_report(t)
         return {"tone": "done", "title": ("Practice day finished" if dry() else "Day closed") + f": net ≈ ₹{r['net_inr']:+,}",
@@ -1084,7 +1108,7 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
         sign = "+" if op["pnl_pts"] >= 0 else ""
         lv = (op.get("live") or {}).get("state")
         # user, 2026-12-11: with Live ON say LIVE, not PAPER (the paper engine still decides; Groww holds the real trade)
-        who = ("🔴 LIVE TRADE (Groww)" if lv in ("entry_sent", "filled", "protected", "exit_sent") else
+        who = (f"🔴 LIVE TRADE ({lt.BN()})" if lv in ("entry_sent", "filled", "protected", "exit_sent") else
                "LIVE TRADE NOT SENT (paper only)" if lv in ("failed", "skipped") else
                "AUTO PAPER TRADE" if op.get("auto") else ("PAPER TRADE" if op["kind"] == "paper" else "IN TRADE"))
         return {"tone": "trade", "title": f"{who}: BOUGHT {op['contract']}",
@@ -1101,8 +1125,8 @@ def guide(t: float, guard: dict, rules: dict) -> dict:
         good = last["pnl_inr"] > 0
         real = last["kind"] == "live" or (live and not last.get("auto"))  # you hold it in Groww: tell you to sell
         llv = (last.get("live") or {}).get("state")
-        what = (f"SELL {last['qty']} qty of {last['trading_symbol']} in Groww now" if real else
-                f"🔴 LIVE: SOLD {last['contract']} on Groww" if llv in ("closed", "protected", "exit_sent") else
+        what = (f"SELL {last['qty']} qty of {last['trading_symbol']} in {lt.BN()} now" if real else
+                f"🔴 LIVE: SOLD {last['contract']} on {lt.BN()}" if llv in ("closed", "protected", "exit_sent") else
                 f"{'Auto paper: ' if last.get('auto') else ''}SOLD {last['contract']}")
         return {"tone": "exit" if real else ("win" if good else "loss"),
                 "title": f"EXIT — {last['exit_reason']}" if real else (f"Profit booked: +₹{last['pnl_inr']:,.0f}" if good else f"Loss booked: ₹{last['pnl_inr']:,.0f}"),
@@ -1728,10 +1752,54 @@ def day_levels(t: float) -> dict | None:
 
 
 # ── Live trading page (user, 2026-12-11): each user's own Groww Trade API key, TOTP secret, registered IP, ON/OFF ──
+# ── broker drop-down (user, 2026-12-14): Groww (default) or Dhan, per desk ───────────────────────────────────────
+def broker_locked() -> str | None:
+    """Why the broker can't be changed right now (None = it can)."""
+    if lt.switch().get("on"):
+        return f"Live is ON with {lt.BN()}: switch Live OFF before changing the broker."
+    if any(p["status"] == "open" and (p.get("live") or {}).get("state") in ("entry_sent", "filled", "protected", "exit_sent")
+           for p in S["desk"].positions):
+        return f"A live trade is open on {lt.BN()}: change the broker after it is closed."
+    return None
+
+
+def switch_broker(b: str) -> str:
+    if b not in broker.BROKERS:
+        raise ValueError("Unknown broker.")
+    if b == broker.current():
+        return f"{broker.label(b)} is already this desk's broker."
+    lock = broker_locked()
+    if lock:
+        raise ValueError(lock)
+    broker.set_broker(b)
+    lt.STATE.update(account=None, ip_checked=0, ip_ok=None)
+    if not dry():   # a practice day keeps its scripted data; the new broker's feed takes over when it ends
+        S.update(provider=real_feed(), status="", candles_at=0, chain_at=0)
+    journal("broker", broker=b)
+    return (f"Broker set to {broker.label(b)}: market data now comes from {broker.label(b)}"
+            + ", and with Live ON real orders go there. Do the checklist below for it.")
+
+
+@app.get("/api/broker")
+def api_broker_get():
+    return {"broker": broker.current(), "label": broker.label(), "options": broker.options(), "locked": broker_locked(),
+            "auth": auth_status()}
+
+
+@app.post("/api/broker")
+def api_broker_post(body: dict = Body(...)):
+    try:
+        msg = switch_broker(str(body.get("broker", "")))
+    except ValueError as ex:
+        raise HTTPException(409, str(ex)) from None
+    return {"ok": True, "msg": msg, "broker": broker.current(), "label": broker.label()}
+
+
 def _live_steps() -> tuple[list, dict]:
     """User, 2026-12-11: every condition for a live order, as (state done/todo/bad, title, detail, action html)."""
     from html import escape as e
     v, c = lt.view(S["desk"]), lt.creds()
+    bn, dh = lt.BN(), lt.is_dhan()
     ip_now, on, acc, conf = v["ip_now"] or "", v["on"], v.get("account") or {}, v.get("ip_confirmed")
     fetched = bool(acc.get("segments") is not None and not (acc.get("error") and not acc.get("segments")))
     when = (f'{datetime.fromtimestamp(acc["t"], IST):%d %b %H:%M}' if acc.get("t") else "")
@@ -1743,63 +1811,90 @@ def _live_steps() -> tuple[list, dict]:
                  f'<input type="password" name="totp_secret" placeholder="{"TOTP secret: saved ✓" if c.get("totp_secret") else "TOTP secret (text under the QR code)"}" autocomplete="off">'
                  '<button>Save</button></form>')
     steps = []   # (state: done / todo / bad, title, what's true or what to do, action html)
-    steps.append(("done", "Groww Trade API key saved", "TOTP token and secret are stored on this computer only.",
-                  f'<details><summary>Change keys</summary>{keys_form}</details>') if v["configured"] else
-                 ("todo", "Save your Groww Trade API key",
-                  "On groww.in → Trading APIs → Generate TOTP token: copy the TOTP token and the TOTP secret (text under the QR code).",
-                  keys_form))
-    if not v["configured"]:
-        steps.append(("todo", "Test the login to Groww", "Do step 1 first.", ""))
-    elif fetched:
-        steps.append(("done", "Login to Groww works", f"Checked {when}.", form("test", "Test again", "alt2 small")))
+    if dh:   # user, 2026-12-14: Dhan login = Client ID + 24-h access token (renewed by the desk) or PIN + TOTP secret
+        ds = dhan.status()
+        keys_form = ('<form method="post" action="/live" autocomplete="off"><input type="hidden" name="action" value="dhan_save">'
+                     f'<input type="text" name="client_id" placeholder="{"Dhan Client ID: saved ✓" if c.get("client_id") else "Dhan Client ID"}" autocomplete="off">'
+                     f'<input type="password" name="access_token" placeholder="{"Access token: saved ✓" if c.get("access_token") else "Access token (web.dhan.co, valid 24 h)"}" autocomplete="off">'
+                     '<details><summary>Automatic daily login (optional): PIN + TOTP secret</summary>'
+                     f'<input type="password" name="pin" placeholder="{"Dhan PIN: saved ✓" if c.get("pin") else "Dhan PIN"}" autocomplete="off">'
+                     f'<input type="password" name="totp_secret" placeholder="{"TOTP secret: saved ✓" if c.get("totp_secret") else "TOTP secret (Dhan Web → Setup TOTP)"}" autocomplete="off">'
+                     '</details><button>Save</button></form>')
+        exp = (f" Token valid until {datetime.fromtimestamp(ds['token_exp'], IST):%d %b %H:%M}." if ds.get("token_valid") else
+               " The access token has expired: paste a new one." if ds.get("token") and not ds.get("auto_login") else "")
+        steps.append(("done" if (ds["token_valid"] or ds["auto_login"]) else "bad", "Dhan login saved",
+                      "Client ID and access token are stored on this computer only."
+                      + (" PIN + TOTP saved: the desk makes a new token by itself each day." if ds["auto_login"] else
+                         " The desk renews the token while it is still valid; once it has expired, paste a new one.") + exp,
+                      f'<details{"" if ds["token_valid"] or ds["auto_login"] else " open"}><summary>Change login</summary>{keys_form}</details>')
+                     if v["configured"] else
+                     ("todo", "Save your Dhan login",
+                      "On web.dhan.co → Profile → Trading &amp; Data APIs → Generate Access Token: copy your Client ID and the "
+                      "access token (valid 24 h). Market data needs Dhan's Data API plan (₹499/month).", keys_form))
     else:
-        steps.append(("bad" if acc.get("error") else "todo", "Test the login to Groww",
-                      (f"Groww said: {e(acc['error'])}" if acc.get("error") else "Click Test connection. It only reads your account; no order is sent."),
+        steps.append(("done", f"{bn} Trade API key saved", "TOTP token and secret are stored on this computer only.",
+                      f'<details><summary>Change keys</summary>{keys_form}</details>') if v["configured"] else
+                     ("todo", f"Save your {bn} Trade API key",
+                      "On groww.in → Trading APIs → Generate TOTP token: copy the TOTP token and the TOTP secret (text under the QR code).",
+                      keys_form))
+    if not v["configured"]:
+        steps.append(("todo", f"Test the login to {bn}", "Do step 1 first.", ""))
+    elif fetched:
+        steps.append(("done", f"Login to {bn} works", f"Checked {when}.", form("test", "Test again", "alt2 small")))
+    else:
+        steps.append(("bad" if acc.get("error") else "todo", f"Test the login to {bn}",
+                      (f"{bn} said: {e(acc['error'])}" if acc.get("error") else "Click Test connection. It only reads your account; no order is sent."),
                       form("test", "Test connection")))
     need = acc.get("need") or f"{lt.SEG_NAME.get(lt.SEG, lt.SEG)} on {lt.EXCH}"
     if fetched and acc.get("ok"):
-        steps.append(("done", f"{e(need)} enabled on your Groww account", f"Your segments: {e(', '.join(acc.get('segments') or []))}.", ""))
+        steps.append(("done", f"{e(need)} enabled on your {bn} account", f"Your segments: {e(', '.join(acc.get('segments') or []))}.", ""))
     elif fetched:
-        steps.append(("bad", f"Enable {e(need)} on your Groww account",
-                      f"Missing: {e(' and '.join(acc.get('missing') or []))}. Enable it in the Groww app (Profile → Segments), then click Test again.",
+        steps.append(("bad", f"Enable {e(need)} on your {bn} account",
+                      f"Missing: {e(' and '.join(acc.get('missing') or []))}. Enable it in the {bn} app (Profile → Segments), then click Test again.",
                       form("test", "Test again")))
     else:
-        steps.append(("todo", f"{e(need)} enabled on your Groww account", "Checked automatically by step 2.", ""))
+        steps.append(("todo", f"{e(need)} enabled on your {bn} account", "Checked automatically by step 2.", ""))
     # user, 2026-12-11: money on the Groww account, fetched fresh on every Test / Live ON (and every 30 min while Live)
     bal, minb = acc.get("balance"), lt.MIN_BALANCE
     sug = lt.SUGGEST.get(inst.KEY, "₹10,000 or more")
     if not fetched:
-        steps.append(("todo", f"At least ₹{minb:,} on your Groww account", f"Checked by step 2 (Test connection). Suggested for "
+        steps.append(("todo", f"At least ₹{minb:,} on your {bn} account", f"Checked by step 2 (Test connection). Suggested for "
                       f"{e(inst.NAME)}: <b>{sug}</b>.", ""))
     elif "balance" not in acc:   # checked before this step existed
-        steps.append(("todo", f"At least ₹{minb:,} on your Groww account", f"Not read yet. Click Test again to fetch your balance "
+        steps.append(("todo", f"At least ₹{minb:,} on your {bn} account", f"Not read yet. Click Test again to fetch your balance "
                       f"(suggested for {e(inst.NAME)}: <b>{sug}</b>).", form("test", "Test again")))
     elif bal is None:
-        steps.append(("bad", "Read your Groww balance", f"Couldn't read the balance{': ' + e(acc['balance_error']) if acc.get('balance_error') else ''}. "
+        steps.append(("bad", f"Read your {bn} balance", f"Couldn't read the balance{': ' + e(acc['balance_error']) if acc.get('balance_error') else ''}. "
                       "Click Test again.", form("test", "Test again")))
     elif bal < minb:
-        steps.append(("bad", f"Add money on Groww: balance ₹{bal:,.0f}",
+        steps.append(("bad", f"Add money on {bn}: balance ₹{bal:,.0f}",
                       f"You can't place live trades with less than <b>₹{minb:,}</b>: there's no position worth taking for the day. "
-                      f"Add money on Groww (suggested for {e(inst.NAME)}: <b>{sug}</b>), then click Test again. "
+                      f"Add money on {bn} (suggested for {e(inst.NAME)}: <b>{sug}</b>), then click Test again. "
                       f"<small>({e(acc.get('balance_kind') or '')}, checked {when})</small>", form("test", "Test again")))
     else:
-        steps.append(("done", f"Groww balance ₹{bal:,.0f}",
+        steps.append(("done", f"{bn} balance ₹{bal:,.0f}",
                       f"Enough for live trades (minimum ₹{minb:,}; suggested for {e(inst.NAME)}: {sug}). "
                       f"<small>{e(acc.get('balance_kind') or '')}, checked {when}</small>", form("test", "Refresh", "alt2 small")))
     if conf and conf == ip_now:
-        steps.append(("done", "Static IP registered on Groww", f"You confirmed <b>{e(ip_now)}</b>. If your internet IP changes, this step turns pending again.", ""))
+        steps.append(("done", f"Static IP registered on {bn}", f"You confirmed <b>{e(ip_now)}</b>. If your internet IP changes, this step turns pending again.", ""))
     else:
-        steps.append(("bad" if conf else "todo", "Register your static IP on Groww",
+        steps.append(("bad" if conf else "todo", f"Register your static IP on {bn}",
                       (f"Your IP changed from {e(conf)}. " if conf else "")
-                      + f'Your internet IP now: <b class="big">{e(ip_now or "checking…")}</b><br>On groww.in → Trading APIs → static IP, add exactly '
-                        "this IP, then confirm here. Groww rejects every order from an unregistered IP (Test connection can't see this).",
-                      form("ip", f"I have registered {e(ip_now)} on Groww") if ip_now else ""))
+                      + f'Your internet IP now: <b class="big">{e(ip_now or "checking…")}</b><br>'
+                      + ("On web.dhan.co → Profile → Trading &amp; Data APIs → Static IP, add exactly this IP (Dhan locks it for 7 days), "
+                         if dh else "On groww.in → Trading APIs → static IP, add exactly ")
+                      + f"{'' if dh else 'this IP, '}then confirm here. {bn} rejects every order from an unregistered IP (Test connection can't see this).",
+                      form("ip", f"I have registered {e(ip_now)} on {bn}") if ip_now else ""))
     # user, 2026-12-11: more conditions: Groww data login (signals), Stop trading not pressed, market open right now
-    if oauth.access_token():
-        steps.append(("done", "Groww data connected", "Prices, candles and the option chain come from Groww, so signals can form.", ""))
+    dok, dwhy = dhan.ready() if dh else (bool(oauth.access_token()), "")
+    if dok:
+        steps.append(("done", f"{bn} data connected", f"Prices, candles and the option chain come from {bn}, so signals can form."
+                      + (" (Dhan's Data API plan is needed for this.)" if dh else ""), ""))
+    elif dh:
+        steps.append(("bad", "Connect Dhan data", f"{e(dwhy)}. Without it no signals can form.", ""))
     else:
-        steps.append(("bad", "Connect Groww data", "The desk has no Groww data login, so no signals can form. Click "
-                      "<b>Authorize with Groww</b> on the desk's main page.", f'<a class="btn" href="/?i={inst.KEY}">Open the desk</a>'))
+        steps.append(("bad", f"Connect {bn} data", f"The desk has no {bn} data login, so no signals can form. Click "
+                      f"<b>Authorize with {bn}</b> on the desk's main page.", f'<a class="btn" href="/?i={inst.KEY}">Open the desk</a>'))
     if effective_guard().get("kill_switch"):
         steps.append(("bad", "“Stop trading today” is pressed", "No new trades today. Click <b>Start trading again</b> on the desk "
                       "if you want trades.", f'<a class="btn" href="/?i={inst.KEY}">Open the desk</a>'))
@@ -1822,6 +1917,7 @@ def _live_page(msg: str = "", err: str = "") -> HTMLResponse:
     from html import escape as e
     steps, v = _live_steps()
     on = v["on"]
+    bn = lt.BN()
     form = lambda action, button, cls="", extra="": (  # noqa: E731
         f'<form method="post" action="/live"><input type="hidden" name="action" value="{action}">{extra}'
         f'<button class="{cls}">{button}</button></form>')
@@ -1831,7 +1927,7 @@ def _live_page(msg: str = "", err: str = "") -> HTMLResponse:
     rows = "".join(f'<div class="step {st}"><div class="ic">{icon[st]}</div><div class="tx"><b>{i}. {t}</b><span>{d}</span>{act}</div></div>'
                    for i, (st, t, d, act) in enumerate(steps, 1))
     if on:
-        top = (f'<div class="banner live">🔴 LIVE is ON for {e(inst.NAME)}: counted rule trades place real Groww orders.</div>'
+        top = (f'<div class="banner live">🔴 LIVE is ON for {e(inst.NAME)}: counted rule trades place real {bn} orders.</div>'
                + ("" if ready else '<div class="banner warn">⚠ Not passing: step '
                   + ", ".join(str(i) for i, (st, *_) in enumerate(steps, 1) if st != "done")
                   + '. No new live orders until every check is ✓ (open live trades are still managed).</div>'))
@@ -1839,7 +1935,7 @@ def _live_page(msg: str = "", err: str = "") -> HTMLResponse:
     elif ready:
         top = f'<div class="banner ok">✓ All {len(steps)} checks done. Live is OFF: switch it on when you are ready.</div>'
         switch = form("on", "Switch LIVE ON", "red", "") .replace(
-            "<form ", "<form onsubmit=\"return confirm('Switch LIVE trading ON? Every counted rule trade will place a REAL order on your Groww account, automatically.')\" ", 1)
+            "<form ", f"<form onsubmit=\"return confirm('Switch LIVE trading ON? Every counted rule trade will place a REAL order on your {bn} account, automatically.')\" ", 1)
     else:
         pend = ", ".join(str(i) for i, (st, *_) in enumerate(steps, 1) if st != "done")
         top = (f'<div class="banner warn">⚠ {done} of {len(steps)} checks done. Live orders can\'t be placed until every check is ✓ '
@@ -1850,13 +1946,21 @@ def _live_page(msg: str = "", err: str = "") -> HTMLResponse:
     alerts = "".join(f'<div class="al {a["level"]}">{datetime.fromtimestamp(a["t"], IST):%H:%M} · {e(a["msg"])}</div>' for a in reversed(v["alerts"]))
     sq = inst.label(inst.HOURS["square_off"])
     how = ("<details><summary>How live trading works</summary><p>When Live is ON, every trade the desk counts by your rules "
-           f"(entries until {inst.label(inst.HOURS['last_entry'])}, one at a time) is also sent to Groww: market BUY, 1 lot, then a "
-           f"target/stop-loss order held at Groww. The desk's own exits (early exit, {sq} square-off) sell it. Watched trades "
+           f"(entries until {inst.label(inst.HOURS['last_entry'])}, one at a time) is also sent to {bn}: market BUY, 1 lot, then a "
+           f"target/stop-loss order held at {bn}. The desk's own exits (early exit, {sq} square-off) sell it. Watched trades "
            "stay paper. Stop trading, Live OFF, a changed IP or a missing segment stop NEW live trades; exits always go out."
-           + ("" if inst.IS_NIFTY else f" This {e(inst.NAME)} desk has its own Live switch (the Groww key is shared with your other "
-              "desks). Its rules were only tested on Nifty and its live orders have never been tried on Groww.")
+           + ("" if inst.IS_NIFTY else f" This {e(inst.NAME)} desk has its own Live switch (the {bn} key is shared with your other "
+              f"desks). Its rules were only tested on Nifty and its live orders have never been tried on {bn}.")
            + "</p></details>")
-    body = (f'<h1>Live trading · {e(inst.NAME)}</h1>'
+    lock = broker_locked()
+    opts = "".join(f'<option value="{o["key"]}"{" selected" if o["key"] == broker.current() else ""}>{o["label"]}</option>'
+                   for o in broker.options())
+    pick = ('<form method="post" action="/live" class="brk"><input type="hidden" name="action" value="broker">'
+            f'<label>Broker <select name="broker" onchange="this.form.submit()"{" disabled" if lock else ""}>{opts}</select></label>'
+            + (f'<small>{e(lock)}</small>' if lock else
+               '<small>Market data and (with Live ON) real orders come from this broker. Each broker has its own login, '
+               'IP confirmation and balance check below.</small>') + '<noscript><button>Use this broker</button></noscript></form>')
+    body = (f'<h1>Live trading · {e(inst.NAME)}</h1>' + pick
             + (f'<div class="flash ok">{e(msg)}</div>' if msg else "") + (f'<div class="flash err">{e(err)}</div>' if err else "")
             + top + f'<div class="steps">{rows}</div>' + switch + how
             + (f'<details><summary>Recent live alerts ({len(v["alerts"])})</summary>{alerts}</details>' if alerts else "")
@@ -1873,7 +1977,10 @@ def _live_page(msg: str = "", err: str = "") -> HTMLResponse:
              ".step button{margin-top:8px;padding:9px}.step button.small{display:inline-block;width:auto;padding:5px 12px;font-size:13px}"
              "button.red{background:#ff453a}button.alt2{background:#3a3a3c}button:disabled{opacity:.35;cursor:not-allowed}"
              "details{margin-top:12px;font-size:14px;color:#98989f}summary{cursor:pointer;color:#0a84ff}"
-             ".al{font-size:13px;padding:6px 0;border-bottom:1px solid #333}.al.error{color:#ff6961}.al.warn{color:#ffb340}</style>")
+             ".al{font-size:13px;padding:6px 0;border-bottom:1px solid #333}.al.error{color:#ff6961}.al.warn{color:#ffb340}"
+             ".brk{margin:6px 0 10px}.brk label{font-weight:600;font-size:15px}.brk select{margin-left:8px;padding:6px 10px;"
+             "border-radius:8px;background:#2c2c2e;color:#f5f5f7;border:1px solid #3a3a3c;font-size:15px}"
+             ".brk small{display:block;color:#98989f;font-size:12px;margin-top:4px}</style>")
     return HTMLResponse(server_mode.PAGE.format(title="Live trading", body=extra + body), 400 if err else 200)
 
 
@@ -1887,6 +1994,35 @@ async def live_get():
 async def live_post(request: Request):
     f = await server_mode.form(request)
     act = f.get("action")
+    bn = lt.BN()
+    if act == "broker":
+        try:
+            msg = switch_broker(str(f.get("broker", "")))
+        except ValueError as ex:
+            return _live_page(err=str(ex))
+        await lt.check_ip(force=True)
+        return _live_page(msg=msg)
+    if act == "dhan_save":
+        if not lt.is_dhan():
+            return _live_page(err="Pick Dhan as the broker first.")
+        sec = str(f.get("totp_secret", "")).replace(" ", "").strip().upper()
+        if sec:
+            try:
+                lt.totp(sec)
+            except Exception:  # noqa: BLE001
+                return _live_page(err="That TOTP secret isn't valid (the letters-and-digits text shown when you set up TOTP on Dhan Web). Nothing saved.")
+        pin = str(f.get("pin", "")).strip()
+        if pin and not pin.isdigit():
+            return _live_page(err="The Dhan PIN is digits only. Nothing saved.")
+        ip = lt.creds().get("ip") or (await lt.check_ip(force=True)) or ""
+        dhan.save_creds(str(f.get("client_id", "")), str(f.get("access_token", "")), pin, sec, ip)
+        if not lt.configured():
+            return _live_page(err="The Dhan Client ID and an access token (or PIN + TOTP secret) are needed.")
+        lt.STATE.pop("account", None)
+        await lt.check_ip(force=True)
+        return _live_page(msg="Dhan login saved. Next: Test connection (step 2).")
+    if act == "save" and lt.is_dhan():
+        return _live_page(err="These are Groww's keys; this desk's broker is Dhan. Use the Dhan login form.")
     if act == "save":
         ip = str(f.get("ip", "")).strip() or lt.creds().get("ip") or (await lt.check_ip(force=True)) or ""
         sec = str(f.get("totp_secret", "")).replace(" ", "").strip().upper()
@@ -1908,29 +2044,29 @@ async def live_post(request: Request):
                 raise lt.LiveError(a["error"])
             seg = ", ".join(a.get("segments") or [])
             bal = a.get("balance")
-            return _live_page(msg="Login to Groww works ✓" + (f" · segments: {seg}" if seg else "")
+            return _live_page(msg=f"Login to {bn} works ✓" + (f" · segments: {seg}" if seg else "")
                               + (f" · balance ₹{bal:,.0f}" if bal is not None else " · balance couldn't be read"))
         except Exception as e:  # noqa: BLE001
-            return _live_page(err=f"Groww said: {e}")
+            return _live_page(err=f"{bn} said: {e}")
     if act == "on":
         if not lt.configured():
-            return _live_page(err="Save your Groww Trade API details first.")
+            return _live_page(err=f"Save your {bn} Trade API details first.")
         ip = await lt.check_ip(force=True)
         a = await lt.account_check(force=True)
         if a.get("ok") is False:
-            return _live_page(err=f"Your Groww account does not have {' and '.join(a['missing'])} enabled. Enable it in the Groww app first.")
+            return _live_page(err=f"Your {bn} account does not have {' and '.join(a['missing'])} enabled. Enable it in the {bn} app first.")
         if not a.get("balance_ok"):
             bal = a.get("balance")
-            return _live_page(err=f"Your Groww balance is {'unknown' if bal is None else f'₹{bal:,.0f}'}: at least ₹{lt.MIN_BALANCE:,} is "
-                                  f"needed for live trading. Add money on Groww (suggested for {inst.NAME}: "
+            return _live_page(err=f"Your {bn} balance is {'unknown' if bal is None else f'₹{bal:,.0f}'}: at least ₹{lt.MIN_BALANCE:,} is "
+                                  f"needed for live trading. Add money on {bn} (suggested for {inst.NAME}: "
                                   f"{lt.SUGGEST.get(inst.KEY, '₹10,000 or more')}), then try again.")
         if not ip or lt.ip_confirmed() != ip:
-            return _live_page(err="Confirm your static IP first (step 5). Groww rejects every order from an unregistered IP.")
+            return _live_page(err=f"Confirm your static IP first (step 5). {bn} rejects every order from an unregistered IP.")
         pend = [f"{i}. {re.sub('<[^>]+>', '', t)}" for i, (st, t, *_) in enumerate(_live_steps()[0], 1) if st != "done"]
         if pend:
             return _live_page(err="Live can't be switched on yet. Not done: " + " · ".join(pend))
         lt.set_switch(True)
-        return _live_page(msg=f"LIVE is ON for {inst.NAME}, with {ip} confirmed as registered on Groww.")
+        return _live_page(msg=f"LIVE is ON for {inst.NAME}, with {ip} confirmed as registered on {bn}.")
     if act == "off":
         lt.set_switch(False)
         return _live_page(msg="Live is OFF: new trades are paper only.")
@@ -1941,7 +2077,7 @@ async def live_post(request: Request):
             return _live_page(err="Couldn't read your internet IP right now.")
         lt.confirm_ip(ip)
         await lt.check_ip(force=True)
-        return _live_page(msg=f"Confirmed: {ip} is registered on your Groww account.")
+        return _live_page(msg=f"Confirmed: {ip} is registered on your {bn} account.")
     return _live_page(err="Unknown action.")
 
 
@@ -1962,11 +2098,12 @@ def api_brief():
     else:
         chg, pct = (round(spot - pc, 2), round(100 * (spot - pc) / pc, 2)) if spot and pc else (None, None)
     return {**inst.info(), "spot": spot, "chg": chg, "chg_pct": round(pct, 2) if pct is not None else None,
-            "authorized": bool(oauth.access_token()), "error": S["error"], "market_open": is_market_open(t),
+            "authorized": bool(auth_status()["authorized"]), "broker": broker.current(), "broker_label": broker.label(),
+            "error": S["error"], "market_open": is_market_open(t),
             "session": inst.session(t),
-            "account_warn": (lambda a: f"Groww account: {' and '.join(a['missing'])} not enabled, live orders blocked"
+            "account_warn": (lambda a: f"{lt.BN()} account: {' and '.join(a['missing'])} not enabled, live orders blocked"
                              if a and a.get("ok") is False else
-                             f"Groww balance ₹{a['balance']:,.0f} (below ₹{lt.MIN_BALANCE:,}): live orders blocked"
+                             f"{lt.BN()} balance ₹{a['balance']:,.0f} (below ₹{lt.MIN_BALANCE:,}): live orders blocked"
                              if a and lt.switch().get("on") and a.get("balance") is not None and not a.get("balance_ok") else None
                              )(lt.account_view() if lt.configured() else None),
             "live_on": bool(lt.switch().get("on", False) and lt.configured()),
@@ -1992,8 +2129,9 @@ def api_settings():
     sample = ((atm or {}).get("CE") or {}).get("ltp") or 150
     return {**cfg, "instrument": inst.NAME, "shared": "one rules.yaml for every desk (all instruments)",
             "lot_size": lot, "sample_premium": sample, "live_on": bool(lt.switch().get("on", False) and lt.configured()),
+            "broker_label": lt.BN(),
             "max_lots_guard": guard.get("max_lots_per_trade", 2),
-            "capital_now": exits_mod.lots_for(sample, lot, {"mode": "capital"}, guard, lt.ACCOUNT),
+            "capital_now": exits_mod.lots_for(sample, lot, {"mode": "capital"}, guard, lt.account_file()),
             "today": settings_mod.today(S["candles"]["5m"], _live_spot(t), cfg,
                                         dict(op, target_why=(sig or {}).get("target_why")) if op else None)}
 
@@ -2026,7 +2164,7 @@ def api_state():
         "dry": {"scenario": m.scenario, "speed": m.clock.speed, "support": m.support,
                 "resistance": m.resistance, "paused": m.clock.frozen is not None} if dry() else None,
         "market_open": is_market_open(t), "levels": day_levels(t),
-        "auth": oauth.status(),
+        "auth": auth_status(), "broker": {"key": broker.current(), "label": broker.label(), "options": broker.options()},
         "status": S["status"], "error": S["error"], "last_update": S["last_update"],
         "spot": (S["chain"] or {}).get("spot") or (c5[-1]["c"] if c5 else None),
         "strength_cfg": rules.get("strength", {}), "rules_name": rules.get("name"), "rules_errors": S["rules_errors"],
@@ -2038,9 +2176,47 @@ def api_state():
         "trade_alerts": trade_alerts(desk, t), "feed_alert": feed_alert(t),
         "realised_today": desk.realised_today(t),
         "summary": _with_day_counts(day_summary(t), tl := day_timeline(t)), "timeline": tl, "pulse": pulse.view(t), "gap_note": S.get("gap_note"), "hours": (hb := hour_boxes(t, rules, tl)), "day_verdict": day_verdict(t, rules, tl, hb, (fh := first_hour_box(t, rules))), "_rv": _add_reviews(tl, t, hb, fh), "opening": opening_box(t, rules), "first_hour": fh, "choppy": day_choppy(t, rules), "glitches": [] if dry() else GLITCH.view(), "guide": guide(t, guard, rules), "auto": auto_paper(guard), "live_on": lt.switch().get("on", False) and lt.configured(),
-        "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
+        "report": day_report(t) if day_over(t) else None, "catchup": None if dry() else S.get("catchup"), "scalp": scalp_box(t, rules, desk), "candle_note": S.get("candle_note"), "dry_done": S["dry_done"],
         "day_progress": (max(0.0, min(1.0, (t - S["mock"].clock.start_day) / 22500)) if dry() else None),
     }
+
+
+def scalp_box(t: float, rules: dict, desk: Desk) -> dict | None:
+    """Opening scalp card (user, 2026-12-15): the WATCH-ONLY setups, their checks right now, and today's watched trade
+    (the desk's own, else the catch-up replay's when the desk wasn't running yet at that candle). Display only."""
+    sets = [x for x in rules.get("setups", []) if (x.get("watch_only") or x.get("scalp")) and x.get("enabled", True) is not False]
+    if not sets:
+        return None
+    ids = {x["id"] for x in sets}
+    w0, w1 = sets[0].get("not_before", "09:25"), sets[0].get("until", "10:30")
+    ex = sets[0].get("exits") or {}
+    def row(p, src):
+        return {"src": src, "side": p.get("side"), "contract": p.get("contract"), "buy_time": p.get("buy_time") or _hm(p["opened"]),
+                "buy": p.get("buy", p.get("entry_premium")), "sl": (p.get("raw") or p).get("sl_premium"),
+                "target": (p.get("raw") or p).get("target_premium"), "status": p.get("status"),
+                "sell_time": p.get("sell_time") or (_hm(p["closed"]) if p.get("closed") else None),
+                "sell": p.get("sell", p.get("exit_premium")), "ltp": p.get("ltp"),
+                "reason": p.get("reason") or p.get("exit_reason"), "pts": p.get("option_pts", p.get("pnl_pts")),
+                "inr": p.get("pnl_inr"), "nifty_in": p.get("nifty_in", p.get("entry_spot"))}
+    is_scalp = lambda p: (p.get("setup") in ids) or "WATCH ONLY" in str(p.get("note") or "")
+    mine = [row(p, "desk") for p in sorted(desk.today_positions(t) + desk.today_positions(t, observed=True),
+                                            key=lambda p: p["opened"]) if is_scalp(p)]
+    rep = [] if mine or dry() else [row(p, "replay") for p in ((S.get("catchup") or {}).get("trades") or [])
+                                    if is_scalp({**(p.get("raw") or {}), "note": p.get("note")})]
+    snap = S.get("snapshot") or {}
+    now_ = []
+    for x in sets:
+        v = snap.get(x["id"])
+        if isinstance(v, dict):
+            now_.append({"side": x["side"], "label": x.get("label") or x["id"], "passed": v.get("passed"), "total": v.get("total"),
+                         "missing": [f"{c['a']} {c['op']} {c.get('b')} (now {c.get('a_val')} vs {c.get('b_val')})"
+                                     for c in v.get("conditions", []) if not c.get("pass")]})
+    hm_ = datetime.fromtimestamp(t, IST).strftime("%H:%M")
+    phase = "before" if hm_ < w0 else "open" if hm_ <= w1 else "done"
+    return {"window": f"{w0}–{w1}", "until": w1, "phase": phase,
+            "sl": (ex.get("sl") or {}).get("value"), "target": (ex.get("target") or {}).get("normal"),
+            "per_day": sets[0].get("max_per_day"), "watch_only": any(x.get("watch_only") for x in sets),
+            "trades": mine or rep, "now": now_}
 
 
 @app.get("/api/catchup")

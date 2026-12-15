@@ -59,7 +59,7 @@
     const up = (x.chg || 0) >= 0;
     const st = [];
     if (x.down) st.push(x.starting ? "starting…" : "desk off");
-    else if (!x.authorized) st.push("Groww not connected");
+    else if (!x.authorized) st.push(`${x.broker_label || "Groww"} not connected`);
     // user, 2026-12-11: each desk's trading state: stopped / paper / live
     const offh = x.session && x.session.can_trade === false && !x.live_on;   // off hours: no stopped/paper chip, nothing to do
     if (!x.down && !offh) st.push(x.kill ? `<span class="off">■ stopped</span>` : x.live_on ? `<span class="lv">LIVE</span>` : `<span class="tr" style="background:#3a3a3c">paper</span>`);

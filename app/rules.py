@@ -25,7 +25,7 @@ OPS = {
 }
 UNARY = {"rising", "falling"}
 OPERAND = re.compile(r"^(close|open|high|low|supertrend_dir|prev_day_high|prev_day_low|orb_high|orb_low|opening_signal"
-                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down|rsi_chg|macd_atr|range_atr|body|sup_dist|res_dist|close_pos"
+                     r"|macd_hist|adx|pdi|mdi|cpr_tc|cpr_bc|pivot|vwap|vol_ratio|pullback|ext_atr|adr|room_up|room_down|rsi_chg|macd_atr|range_atr|body|sup_dist|res_dist|close_pos|first_body|prev_high|prev_low|prev2_high|prev2_low|run_up|run_down"
                      r"|(ema|rsi|atr)_(\d+))$")
 TFS = {**TF_SECONDS, "fut5m": 300}  # fut5m = NIFTY futures 5m candles (have volume → VWAP)
 
@@ -75,6 +75,32 @@ class Series:
             s = [m / a if m is not None and a else None for m, a in zip(self.get("macd_hist"), self.get("atr_14"))]
         elif name == "body":  # candle body in NIFTY points: close − open (+ green, − red)
             s = [b["c"] - b["o"] for b in c]
+        elif name == "first_body":  # user, 2026-12-15: body of TODAY's first candle (9:15): + green, − red
+            s, day, fb = [], None, None
+            for b in c:
+                d = ist_date(b["t"])
+                if d != day:
+                    day, fb = d, b["c"] - b["o"]
+                s.append(fb)
+        elif name in ("prev_high", "prev_low"):  # the previous candle's high / low (breaking it = momentum)
+            k = name[5]
+            s = [None] + [b[k] for b in c[:-1]]
+        elif name in ("run_up", "run_down"):  # user, 2026-12-15: 1 = the move is continuous: the previous candle broke
+            # its own previous high (up) / low (down) with no lower low / higher high; on the 9:20 candle the previous one
+            # is the day's first candle, which counts as the start of the run (its colour is checked by first_body)
+            s = [None, None]
+            for i in range(2, len(c)):
+                p, pp = c[i - 1], c[i - 2]
+                if ist_date(pp["t"]) != ist_date(p["t"]):
+                    s.append(1)
+                elif name == "run_up":
+                    s.append(1 if p["h"] > pp["h"] and p["l"] >= pp["l"] else 0)
+                else:
+                    s.append(1 if p["l"] < pp["l"] and p["h"] <= pp["h"] else 0)
+            s = s[:len(c)]
+        elif name in ("prev2_high", "prev2_low"):  # two candles back (prev_low < prev2_low = the move was already going)
+            k = name[6]
+            s = [None, None] + [b[k] for b in c[:-2]]
         elif name == "range_atr":  # this candle's high − low in ATRs (small = calm candle)
             s = [(b["h"] - b["l"]) / a if a else None for b, a in zip(c, self.get("atr_14"))]
         elif name in ("sup_dist", "res_dist"):  # user, 2026-12-11: how close this candle came to the 9:15–9:35 low / high
@@ -283,15 +309,26 @@ class Engine:
                 # counted only on the setup's `days` and up to its `until`; otherwise WATCH ONLY (paper-tracked, not counted)
                 s_late = hm > _hhmm(setup.get("until", default_end))
                 s_off_day = bool(setup.get("days")) and wd not in setup["days"]
-                if (s_late or s_off_day) and not observe:
+                watch_only = bool(setup.get("watch_only"))  # user, 2026-12-15: shown + paper-tracked, never counted
+                if (s_late or s_off_day or watch_only) and not observe:
                     continue
+                if (watch_only or setup.get("scalp")) and s_late:
+                    continue  # watch-only / scalp setups stop at their own `until` (no all-day watching)
                 if (s_late or late) and not (hm <= _hhmm(sess.get("observe_until", "15:00"))):
                     continue
                 sl, tgt = levels(series[etf].c, entry_idx, setup["side"], cfg.get("exits", {}))
                 h = {"setup": setup["id"], "side": setup["side"], "bar_time": bar["t"],
                      "close_time": t_end, "spot": bar["c"], "index_sl": sl, "index_target": tgt,
                      "conditions": details}
-                if s_off_day:
+                for k in ("exits", "chain", "max_per_day"):  # per-setup overrides (opening scalp: ATM, SL15/T25, 1 a day)
+                    if setup.get(k) is not None:
+                        h["setup_" + k] = setup[k]
+                if setup.get("scalp"):
+                    h["scalp"] = True
+                if watch_only:
+                    h.update(late=True, watch_only=True,
+                             watch_why=f"WATCH ONLY: {setup.get('label') or setup['id']} is under test, not counted")
+                elif s_off_day:
                     h.update(late=True, watch_why=f"outside the entry window ({wd}: this setup counts only on "
                                                   f"{'/'.join(setup['days'])}, watch only)")
                 elif s_late:
@@ -328,11 +365,33 @@ class Engine:
                              "strength": sc,
                              "conditions": [{"tf": "5m", "a": x["name"], "op": "votes", "b": side, "a_val": x["detail"],
                                              "b_val": None, "pass": x["vote"] == side} for x in sc["items"]]})
+        if sum(not h.get("late") for h in hits) > 1:
+            hits = self.prioritise(series[etf].c, entry_idx, hits)
         if late:
             for h in hits:
                 h["late"] = True
                 h.setdefault("watch_why", f"after the {datetime.fromtimestamp(0).replace(hour=last_end[0], minute=last_end[1]).strftime('%H:%M')} entry window")
         return hits
+
+    @staticmethod
+    def prioritise(c: list[dict], i: int, hits: list[dict]) -> list[dict]:
+        """Only one trade can be open (user, 2026-12-15): when several setups fire on the same candle, the desk takes the
+        first. Order: with the day's trend (9:15 open → this close) first, then the opening scalp (its own window)
+        before S05, then the rules' order."""
+        d = ist_date(c[i]["t"])
+        k = i
+        while k > 0 and ist_date(c[k - 1]["t"]) == d:
+            k -= 1
+        net = c[i]["c"] - c[k]["o"]
+        trend = "CE" if net > 0 else "PE" if net < 0 else None
+        order = sorted(range(len(hits)), key=lambda n: (bool(hits[n].get("late")), hits[n]["side"] != trend,
+                                                      not hits[n].get("scalp"), n))
+        out = [hits[n] for n in order]
+        if len({h["setup"] for h in out if not h.get("late")}) > 1:
+            out[0]["priority_why"] = (f"picked first of {len(out)} setups on this candle: NIFTY {net:+.0f} since 9:15"
+                                      f" ({'with' if out[0]['side'] == trend else 'against'} the day's trend)"
+                                      + (", opening scalp window" if out[0].get("scalp") else ""))
+        return out
 
     @staticmethod
     def _val(s: Series, operand, i: int):
